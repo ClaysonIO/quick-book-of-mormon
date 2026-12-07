@@ -3,8 +3,8 @@ import type { PointerEvent as RPointerEvent } from 'react'
 import { openPage } from '../App'
 import { BOOKS, chapterSync, loadBook, nextChapter, paragraphs, prevChapter, refLabel } from '../data'
 import { CalendarIcon, ChevronDown, GearIcon } from '../icons'
-import { scheduleSync } from '../readwise'
-import { active, addHighlight, getState, markRead, removeHighlight, setPos, setSettings, useStore } from '../store'
+import { scheduleNotePush, scheduleSync } from '../readwise'
+import { active, addHighlight, getState, markRead, removeHighlight, setNote, setPos, setSettings, useStore } from '../store'
 import type { Highlight, Pos, TextRange } from '../store'
 
 const LONG_PRESS_MS = 450
@@ -95,6 +95,8 @@ export function Reader({ active: isActive }: { active: boolean }) {
   const color = useStore((s) => active(s).color)
   const { format, fontSize, fullscreen, verseNumbers } = useStore((s) => s.settings)
   const [sel, setSel] = useState<TextRange | null>(null)
+  const note = useStore((s) => active(s).notes[`${b}.${c}`])
+  const hasToken = useStore((s) => !!s.settings.rwToken)
   const [, bump] = useReducer((n: number) => n + 1, 0)
   const [dir, setDir] = useState<'next' | 'prev' | ''>('')
   const [picker, setPicker] = useState(false)
@@ -191,6 +193,7 @@ export function Reader({ active: isActive }: { active: boolean }) {
   useEffect(() => {
     if (!isActive) return
     const onKey = (e: KeyboardEvent) => {
+      if ((e.target as Element).closest?.('textarea, input')) return
       if (e.key === 'ArrowRight') goNext()
       else if (e.key === 'ArrowLeft') goPrev()
     }
@@ -219,7 +222,7 @@ export function Reader({ active: isActive }: { active: boolean }) {
   }, [])
 
   const onPointerDown = (e: RPointerEvent) => {
-    if (!e.isPrimary || e.button !== 0 || (e.target as Element).closest('button')) return
+    if (!e.isPrimary || e.button !== 0 || (e.target as Element).closest('button, .notes')) return
     const s = g.current
     clearTimeout(s.timer)
     Object.assign(s, { on: true, x: e.clientX, y: e.clientY, t: Date.now(), long: false })
@@ -341,6 +344,28 @@ export function Reader({ active: isActive }: { active: boolean }) {
             {format === 'verse'
               ? verses.map((_, i) => <p key={i}>{verseNode(i + 1)}</p>)
               : paragraphs(verses).map((p) => <p key={p[0]}>{p.map(verseNode)}</p>)}
+            <section className="notes">
+              <label htmlFor="chapter-notes">Notes</label>
+              <textarea
+                id="chapter-notes"
+                rows={3}
+                placeholder={`Your notes on ${refLabel(b, c)}`}
+                value={note?.text ?? ''}
+                onChange={(e) => {
+                  setNote(b, c, e.target.value)
+                  if (hasToken) scheduleNotePush()
+                }}
+              />
+              <small role="status">
+                {!hasToken
+                  ? 'Saved on this device'
+                  : note?.dirty
+                    ? 'Saved on this device · waiting to sync with Readwise'
+                    : note
+                      ? 'Synced with Readwise'
+                      : 'Notes sync with Readwise'}
+              </small>
+            </section>
             {nextChapter(b, c) && (
               <button className="next-chapter" onClick={() => go(nextChapter(b, c), 'next')}>
                 Next chapter

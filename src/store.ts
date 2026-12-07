@@ -38,6 +38,18 @@ export interface Profile {
   /** Verses already counted today, so re-reading does not count twice. */
   seen: { d: string; ids: string[] }
   hl: Highlight[]
+  /** Chapter notes, keyed "b.c". */
+  notes: Record<string, Note>
+}
+
+export interface Note {
+  text: string
+  /** Time last edited. */
+  t: number
+  /** Id of the Readwise highlight that holds this note, once synced. */
+  rwId?: number
+  /** Edited locally and not yet sent to Readwise. */
+  dirty?: boolean
 }
 
 export type Theme = 'system' | 'light' | 'dark'
@@ -74,6 +86,7 @@ function newProfile(name: string, n: number): Profile {
     days: {},
     seen: { d: '', ids: [] },
     hl: [],
+    notes: {},
   }
 }
 
@@ -89,6 +102,7 @@ function load(): State {
       for (const p of s.profiles) {
         const pos = JSON.parse(localStorage.getItem(POS_KEY + p.id) ?? 'null') as Pos | null
         if (pos) p.pos = pos
+        p.notes ??= {}
         // Early versions stored whole-verse highlights as { "b.c.v": time }.
         if (!Array.isArray(p.hl)) {
           p.hl = Object.entries(p.hl as Record<string, number>).map(([key, t]) => {
@@ -214,6 +228,31 @@ export function removeHighlight(id: string) {
     profiles: s.profiles.map((q) => (q.id === p.id ? { ...q, hl: q.hl.filter((h) => h.id !== id) } : q)),
     rwQueue: s.rwQueue.filter((q) => !(q.pid === p.id && q.id === id)),
   }))
+}
+
+/** Saves the active profile's note for a chapter. */
+export function setNote(b: number, c: number, text: string) {
+  const key = `${b}.${c}`
+  updateProfile(active(state).id, (p) => {
+    const old = p.notes[key]
+    if ((old?.text ?? '') === text) return p
+    const notes = { ...p.notes }
+    // An emptied note is kept until Readwise has been told to drop it.
+    if (!text && !old?.rwId) delete notes[key]
+    else notes[key] = { ...old, text, t: Date.now(), dirty: true }
+    return { ...p, notes }
+  })
+}
+
+/** Applies a change to one profile's note, e.g. after syncing. Returning null removes it. */
+export function patchNote(pid: string, key: string, fn: (n: Note | undefined) => Note | null) {
+  updateProfile(pid, (p) => {
+    const next = fn(p.notes[key])
+    const notes = { ...p.notes }
+    if (next) notes[key] = next
+    else delete notes[key]
+    return { ...p, notes }
+  })
 }
 
 export function setSettings(patch: Partial<Settings>) {

@@ -6,6 +6,7 @@ A fast, offline-first Book of Mormon reader (PWA, React + TypeScript).
 - Verse-by-verse or paragraph format, light and dark themes.
 - Scroll to read, swipe left/right to change chapters, double tap to hide the app bar.
 - Press, hold and drag to highlight text; highlights can be sent to Readwise.
+- Notes at the end of each chapter, kept on the device and synced with Readwise when connected.
 - A GitHub-style yearly calendar of what each profile has read.
 
 ## Develop

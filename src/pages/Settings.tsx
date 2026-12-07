@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { checkToken, syncReadwise } from '../readwise'
+import { checkToken, syncNotes, syncReadwise } from '../readwise'
 import { setSettings, useStore } from '../store'
 import type { Format, Theme } from '../store'
 
@@ -32,7 +32,8 @@ export function SettingsPage() {
       if (!(await checkToken(t))) return setStatus('Readwise did not accept that token.')
       setSettings({ rwToken: t })
       await syncReadwise(true)
-      setStatus('Connected. New highlights will be sent to Readwise.')
+      await syncNotes()
+      setStatus('Connected. Highlights and chapter notes sync with Readwise.')
     } catch {
       setStatus('Could not reach Readwise. Check your connection and try again.')
     }
@@ -87,7 +88,7 @@ export function SettingsPage() {
       <section className="card setting">
         <h2>Readwise</h2>
         <p className="hint">
-          Paste your access token from readwise.io/access_token to send highlights to Readwise. The token is stored
+          Paste your access token from readwise.io/access_token to send highlights to Readwise and keep chapter notes there. The token is stored
           only on this device.
         </p>
         <div className="add-row">
