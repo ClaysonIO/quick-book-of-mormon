@@ -20,6 +20,9 @@ npm run preview  # serve the production build
 `dist/` is a static site and can be hosted anywhere (it uses relative paths).
 Serve it over HTTPS so it can be installed and work offline.
 
+Pushes to `main` are deployed to GitHub Pages by `.github/workflows/deploy.yml`
+(set the repository's Pages source to "GitHub Actions").
+
 ## Data
 
 All data (profiles, bookmarks, highlights, reading history, Readwise token) is
