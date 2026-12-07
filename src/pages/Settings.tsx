@@ -61,6 +61,15 @@ export function SettingsPage() {
           ]}
           onChange={(format) => setSettings({ format })}
         />
+        <label>Verse numbers</label>
+        <Segmented<'show' | 'hide'>
+          value={s.verseNumbers ? 'show' : 'hide'}
+          options={[
+            ['show', 'Show'],
+            ['hide', 'Hide'],
+          ]}
+          onChange={(v) => setSettings({ verseNumbers: v === 'show' })}
+        />
         <label htmlFor="font-size">Text size</label>
         <input
           id="font-size"
@@ -116,7 +125,7 @@ export function SettingsPage() {
       <section className="card setting">
         <h2>Reading tips</h2>
         <p className="hint">
-          Swipe left or right to change chapters. Press and hold a verse to highlight it. Double tap to hide or show
+          Swipe left or right to change chapters. Press and hold, then drag, to highlight text; press and hold a highlight to remove it. Double tap to hide or show
           the app bar.
         </p>
       </section>

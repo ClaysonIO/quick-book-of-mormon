@@ -4,19 +4,97 @@ import { openPage } from '../App'
 import { BOOKS, chapterSync, loadBook, nextChapter, paragraphs, prevChapter, refLabel } from '../data'
 import { CalendarIcon, ChevronDown, GearIcon } from '../icons'
 import { scheduleSync } from '../readwise'
-import { active, getState, markRead, setPos, setSettings, toggleHighlight, useStore } from '../store'
+import { active, addHighlight, getState, markRead, removeHighlight, setPos, setSettings, useStore } from '../store'
+import type { Highlight, Pos, TextRange } from '../store'
 
 const LONG_PRESS_MS = 450
 const DOUBLE_TAP_MS = 320
 /** A verse counts as read once it has been on screen this long. */
 const READ_DWELL_MS = 2000
 
+const before = (v1: number, o1: number, v2: number, o2: number) => v1 < v2 || (v1 === v2 && o1 < o2)
+
+/** Verse number and character offset of the text under a screen point. */
+function textPointAt(x: number, y: number): [number, number] | null {
+  const d = document as Document & {
+    caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null
+    caretRangeFromPoint?: (x: number, y: number) => Range | null
+  }
+  let node: Node | undefined
+  let offset = 0
+  if (d.caretPositionFromPoint) {
+    const p = d.caretPositionFromPoint(x, y)
+    if (p) [node, offset] = [p.offsetNode, p.offset]
+  } else {
+    const r = d.caretRangeFromPoint?.(x, y)
+    if (r) [node, offset] = [r.startContainer, r.startOffset]
+  }
+  if (!node || node.nodeType !== Node.TEXT_NODE) return null
+  const text = node.parentElement?.closest('.t')
+  const verse = text?.closest<HTMLElement>('[data-v]')
+  if (!text || !verse) return null
+  const walker = document.createTreeWalker(text, NodeFilter.SHOW_TEXT)
+  for (let n = walker.nextNode(); n && n !== node; n = walker.nextNode()) offset += n.textContent!.length
+  return [Number(verse.dataset.v), offset]
+}
+
+/** Start and end of the word around a character offset. */
+function wordAt(text: string, o: number): [number, number] {
+  let s = Math.min(o, text.length)
+  let e = s
+  while (s > 0 && !/\s/.test(text[s - 1])) s--
+  while (e < text.length && !/\s/.test(text[e])) e++
+  return [s, e]
+}
+
+/** The part of a verse covered by a range, or null. */
+function within(r: TextRange, v: number, len: number): [number, number] | null {
+  if (v < r.sv || v > r.ev) return null
+  const s = v === r.sv ? r.so : 0
+  const e = v === r.ev ? Math.min(r.eo, len) : len
+  return e > s ? [s, e] : null
+}
+
+/** Verse text split into plain, highlighted and currently-selected runs. */
+function VerseText({ text, v, hl, sel }: { text: string; v: number; hl: Highlight[]; sel: TextRange | null }) {
+  const marks = hl.map((h) => within(h, v, text.length)).filter((m) => m !== null)
+  const selected = sel && within(sel, v, text.length)
+  if (!marks.length && !selected) return <span className="t">{text}</span>
+  const cuts = [...new Set([0, text.length, ...marks.flat(), ...(selected ?? [])])].sort((a, b) => a - b)
+  return (
+    <span className="t">
+      {cuts.slice(0, -1).map((s, i) => {
+        const part = text.slice(s, cuts[i + 1])
+        const cls =
+          selected && s >= selected[0] && s < selected[1]
+            ? 'sel'
+            : marks.some((m) => s >= m[0] && s < m[1])
+              ? 'hl'
+              : ''
+        return cls ? (
+          <mark key={s} className={cls}>
+            {part}
+          </mark>
+        ) : (
+          part
+        )
+      })}
+    </span>
+  )
+}
+
+const NO_HIGHLIGHTS: Highlight[] = []
+
 export function Reader({ active: isActive }: { active: boolean }) {
   const pid = useStore((s) => s.activeId)
-  const profile = useStore(active)
-  const { b, c } = profile.pos
-  const hl = profile.hl
-  const { format, fontSize, fullscreen } = useStore((s) => s.settings)
+  // Select fields individually so scrolling (which moves the bookmark) doesn't re-render the chapter.
+  const b = useStore((s) => active(s).pos.b)
+  const c = useStore((s) => active(s).pos.c)
+  const allHl = useStore((s) => active(s).hl)
+  const name = useStore((s) => active(s).name)
+  const color = useStore((s) => active(s).color)
+  const { format, fontSize, fullscreen, verseNumbers } = useStore((s) => s.settings)
+  const [sel, setSel] = useState<TextRange | null>(null)
   const [, bump] = useReducer((n: number) => n + 1, 0)
   const [dir, setDir] = useState<'next' | 'prev' | ''>('')
   const [picker, setPicker] = useState(false)
@@ -49,19 +127,23 @@ export function Reader({ active: isActive }: { active: boolean }) {
   useLayoutEffect(() => {
     const el = scroller.current
     if (!el || !ready) return
-    const { v } = active(getState()).pos
-    const target = v > 1 ? el.querySelector<HTMLElement>(`[data-v="${v}"]`) : null
-    el.scrollTop = target ? el.scrollTop + target.getBoundingClientRect().top - topLine() : 0
+    const { v, f = 0 } = active(getState()).pos
+    const r = v > 1 || f > 0 ? el.querySelector<HTMLElement>(`[data-v="${v}"]`)?.getBoundingClientRect() : null
+    el.scrollTop = r ? el.scrollTop + r.top + f * r.height - topLine() : 0
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pid, b, c, ready, format, fontSize])
+  }, [pid, b, c, ready, format, fontSize, verseNumbers])
 
   const verseEls = () => Array.from(scroller.current?.querySelectorAll<HTMLElement>('[data-v]') ?? [])
 
-  // Bookmark: the first verse visible at the top of the screen.
+  // Bookmark: the first verse visible at the top of the screen, saved on every scroll event.
   const onScroll = () => {
-    const line = topLine() + 4
-    const top = verseEls().find((el) => el.getBoundingClientRect().bottom > line)
-    if (top) setPos({ b, c, v: Number(top.dataset.v) })
+    const line = topLine()
+    for (const el of verseEls()) {
+      const r = el.getBoundingClientRect()
+      if (r.bottom <= line + 4) continue
+      const f = Math.round(Math.min(1, Math.max(0, (line - r.top) / r.height)) * 1000) / 1000
+      return setPos({ b, c, v: Number(el.dataset.v), f })
+    }
   }
 
   // Reading log: verses that stay on screen are counted for today.
@@ -93,13 +175,18 @@ export function Reader({ active: isActive }: { active: boolean }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isActive, ready, pid, b, c, fullscreen])
 
-  const go = (to: [number, number] | null, d: 'next' | 'prev' | '') => {
+  /** Where we were in the chapter we last swiped away from, so swiping back returns there. */
+  const left = useRef<Pos | null>(null)
+  const go = (to: [number, number] | null, d: 'next' | 'prev' | '', swiped = false) => {
     if (!to) return
+    const back = left.current
+    // Leaving by the Next chapter button or the picker means this chapter is done: come back to its top.
+    left.current = swiped ? active(getState()).pos : null
     setDir(d)
-    setPos({ b: to[0], c: to[1], v: 1 })
+    setPos(back && back.b === to[0] && back.c === to[1] ? back : { b: to[0], c: to[1], v: 1, f: 0 })
   }
-  const goNext = () => go(nextChapter(b, c), 'next')
-  const goPrev = () => go(prevChapter(b, c), 'prev')
+  const goNext = () => go(nextChapter(b, c), 'next', true)
+  const goPrev = () => go(prevChapter(b, c), 'prev', true)
 
   useEffect(() => {
     if (!isActive) return
@@ -111,31 +198,77 @@ export function Reader({ active: isActive }: { active: boolean }) {
     return () => removeEventListener('keydown', onKey)
   })
 
-  // Gestures: swipe between chapters, press and hold to highlight, double tap for full screen.
+  // Gestures: swipe between chapters, press-hold-drag to highlight, double tap for full screen.
   const g = useRef({ on: false, x: 0, y: 0, t: 0, long: false, timer: 0, lastTap: 0 })
+  /** The word where a highlight drag started. */
+  const anchor = useRef<{ v: number; s: number; e: number } | null>(null)
+  const selRef = useRef<TextRange | null>(null)
+  const select = (r: TextRange | null) => {
+    selRef.current = r
+    setSel(r)
+  }
+
+  // While dragging out a highlight the page must not scroll.
+  useEffect(() => {
+    const el = scroller.current!
+    const stop = (e: TouchEvent) => {
+      if (anchor.current && e.cancelable) e.preventDefault()
+    }
+    el.addEventListener('touchmove', stop, { passive: false })
+    return () => el.removeEventListener('touchmove', stop)
+  }, [])
+
   const onPointerDown = (e: RPointerEvent) => {
     if (!e.isPrimary || e.button !== 0 || (e.target as Element).closest('button')) return
     const s = g.current
     clearTimeout(s.timer)
     Object.assign(s, { on: true, x: e.clientX, y: e.clientY, t: Date.now(), long: false })
-    const verse = (e.target as Element).closest<HTMLElement>('[data-v]')
-    if (verse) {
-      s.timer = window.setTimeout(() => {
-        s.long = true
-        if (toggleHighlight(`${b}.${c}.${verse.dataset.v}`)) scheduleSync()
-        navigator.vibrate?.(15)
-      }, LONG_PRESS_MS)
-    }
+    s.timer = window.setTimeout(() => {
+      const p = verses && textPointAt(s.x, s.y)
+      if (!p) return
+      s.long = true
+      const [ws, we] = wordAt(verses[p[0] - 1], p[1])
+      anchor.current = { v: p[0], s: ws, e: we }
+      select({ sv: p[0], so: ws, ev: p[0], eo: we })
+      navigator.vibrate?.(15)
+    }, LONG_PRESS_MS)
   }
   const onPointerMove = (e: RPointerEvent) => {
     const s = g.current
-    if (s.on && Math.hypot(e.clientX - s.x, e.clientY - s.y) > 10) clearTimeout(s.timer)
+    if (!s.on) return
+    const a = anchor.current
+    if (!a) {
+      if (Math.hypot(e.clientX - s.x, e.clientY - s.y) > 10) clearTimeout(s.timer)
+      return
+    }
+    const p = textPointAt(e.clientX, e.clientY)
+    if (!p || !verses) return
+    const [ws, we] = wordAt(verses[p[0] - 1], p[1])
+    const r = { sv: a.v, so: a.s, ev: a.v, eo: a.e }
+    if (before(p[0], ws, r.sv, r.so)) Object.assign(r, { sv: p[0], so: ws })
+    if (before(r.ev, r.eo, p[0], we)) Object.assign(r, { ev: p[0], eo: we })
+    select(r)
   }
   const onPointerUp = (e: RPointerEvent) => {
     const s = g.current
     clearTimeout(s.timer)
     if (!s.on) return
     s.on = false
+    const a = anchor.current
+    const r = selRef.current
+    if (a && r) {
+      anchor.current = null
+      select(null)
+      // Press and hold on an existing highlight, without dragging, removes it.
+      const dragged = r.sv !== a.v || r.ev !== a.v || r.so !== a.s || r.eo !== a.e
+      const existing = hl.find((h) => !before(a.v, a.s, h.sv, h.so) && before(a.v, a.s, h.ev, h.eo))
+      if (existing && !dragged) removeHighlight(existing.id)
+      else if (r.sv !== r.ev || r.eo > r.so) {
+        addHighlight(b, c, r)
+        scheduleSync()
+      }
+      return
+    }
     if (s.long) return
     const dx = e.clientX - s.x
     const dy = e.clientY - s.y
@@ -154,13 +287,16 @@ export function Reader({ active: isActive }: { active: boolean }) {
   const onPointerCancel = () => {
     clearTimeout(g.current.timer)
     g.current.on = false
+    anchor.current = null
+    select(null)
   }
 
+  const hl = allHl.some((h) => h.b === b && h.c === c) ? allHl.filter((h) => h.b === b && h.c === c) : NO_HIGHLIGHTS
   const book = BOOKS[b]
   const verseNode = (n: number) => (
-    <span key={n} data-v={n} className={`${b}.${c}.${n}` in hl ? 'v hl' : 'v'}>
-      <sup>{n}</sup>
-      {verses![n - 1]}{' '}
+    <span key={n} data-v={n} className="v">
+      {verseNumbers && <sup>{n}</sup>}
+      <VerseText text={verses![n - 1]} v={n} hl={hl} sel={sel} />{' '}
     </span>
   )
 
@@ -175,9 +311,9 @@ export function Reader({ active: isActive }: { active: boolean }) {
         <button className="icon-btn" onClick={() => openPage('calendar')} aria-label="Reading calendar">
           <CalendarIcon />
         </button>
-        <button className="icon-btn" onClick={() => openPage('profiles')} aria-label={`Profile: ${profile.name}`}>
-          <span className="avatar" style={{ background: profile.color }}>
-            {profile.name.trim().charAt(0).toUpperCase() || '?'}
+        <button className="icon-btn" onClick={() => openPage('profiles')} aria-label={`Profile: ${name}`}>
+          <span className="avatar" style={{ background: color }}>
+            {name.trim().charAt(0).toUpperCase() || '?'}
           </span>
         </button>
         <button className="icon-btn" onClick={() => openPage('settings')} aria-label="Settings">
@@ -205,14 +341,12 @@ export function Reader({ active: isActive }: { active: boolean }) {
             {format === 'verse'
               ? verses.map((_, i) => <p key={i}>{verseNode(i + 1)}</p>)
               : paragraphs(verses).map((p) => <p key={p[0]}>{p.map(verseNode)}</p>)}
-            <nav className="chapter-nav">
-              <button onClick={goPrev} disabled={!prevChapter(b, c)}>
-                ‹ Previous
+            {nextChapter(b, c) && (
+              <button className="next-chapter" onClick={() => go(nextChapter(b, c), 'next')}>
+                Next chapter
+                <small>{refLabel(...nextChapter(b, c)!)}</small>
               </button>
-              <button onClick={goNext} disabled={!nextChapter(b, c)}>
-                Next ›
-              </button>
-            </nav>
+            )}
           </article>
         )}
       </div>

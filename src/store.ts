@@ -7,7 +7,26 @@ export interface Pos {
   c: number
   /** Verse number at the top of the screen, 1-based. */
   v: number
+  /** How far that verse has scrolled past the top, 0-1 of its height. */
+  f?: number
 }
+
+/** A highlighted run of text within one chapter. Offsets are characters into the verse text. */
+export interface Highlight {
+  id: string
+  b: number
+  c: number
+  /** Start verse and offset (inclusive). */
+  sv: number
+  so: number
+  /** End verse and offset (exclusive). */
+  ev: number
+  eo: number
+  /** Time highlighted. */
+  t: number
+}
+
+export type TextRange = Pick<Highlight, 'sv' | 'so' | 'ev' | 'eo'>
 
 export interface Profile {
   id: string
@@ -18,8 +37,7 @@ export interface Profile {
   days: Record<string, number>
   /** Verses already counted today, so re-reading does not count twice. */
   seen: { d: string; ids: string[] }
-  /** Highlighted verses, "b.c.v" -> time highlighted. */
-  hl: Record<string, number>
+  hl: Highlight[]
 }
 
 export type Theme = 'system' | 'light' | 'dark'
@@ -30,6 +48,7 @@ export interface Settings {
   format: Format
   fontSize: number
   fullscreen: boolean
+  verseNumbers: boolean
   rwToken: string
 }
 
@@ -38,10 +57,12 @@ export interface State {
   activeId: string
   settings: Settings
   /** Highlights waiting to be sent to Readwise. */
-  rwQueue: { pid: string; key: string; t: number }[]
+  rwQueue: { pid: string; id: string; t: number }[]
 }
 
 const KEY = 'qbom:v1'
+/** The bookmark is kept in its own small key so it can be written on every scroll. */
+const POS_KEY = 'qbom:pos:'
 const COLORS = ['#2f7f9f', '#b0613a', '#5d8a3c', '#8a5aa8', '#b8892b', '#b04a6a']
 
 function newProfile(name: string, n: number): Profile {
@@ -52,17 +73,32 @@ function newProfile(name: string, n: number): Profile {
     pos: { b: 0, c: 0, v: 1 },
     days: {},
     seen: { d: '', ids: [] },
-    hl: {},
+    hl: [],
   }
 }
 
 function load(): State {
-  const defaults: Settings = { theme: 'system', format: 'verse', fontSize: 19, fullscreen: false, rwToken: '' }
+  const defaults: Settings = { theme: 'system', format: 'verse', fontSize: 19, fullscreen: false,
+    verseNumbers: true,
+    rwToken: '',
+  }
   try {
     const s = JSON.parse(localStorage.getItem(KEY) ?? 'null') as State | null
     if (s?.profiles?.length) {
       if (!s.profiles.some((p) => p.id === s.activeId)) s.activeId = s.profiles[0].id
-      return { ...s, settings: { ...defaults, ...s.settings }, rwQueue: s.rwQueue ?? [] }
+      for (const p of s.profiles) {
+        const pos = JSON.parse(localStorage.getItem(POS_KEY + p.id) ?? 'null') as Pos | null
+        if (pos) p.pos = pos
+        // Early versions stored whole-verse highlights as { "b.c.v": time }.
+        if (!Array.isArray(p.hl)) {
+          p.hl = Object.entries(p.hl as Record<string, number>).map(([key, t]) => {
+            const [b, c, v] = key.split('.').map(Number)
+            return { id: key, b, c, sv: v, so: 0, ev: v, eo: 1e9, t }
+          })
+        }
+      }
+      const rwQueue = (s.rwQueue ?? []).map((q) => ({ ...q, id: q.id ?? (q as { key?: string }).key }))
+      return { ...s, settings: { ...defaults, ...s.settings }, rwQueue }
     }
   } catch {
     // fall through to a fresh state
@@ -118,10 +154,16 @@ export function dayKey(d = new Date()): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
+/** Moves the active profile's bookmark. Written to storage immediately. */
 export function setPos(pos: Pos) {
   const p = active(state)
-  if (p.pos.b === pos.b && p.pos.c === pos.c && p.pos.v === pos.v) return
+  if (p.pos.b === pos.b && p.pos.c === pos.c && p.pos.v === pos.v && p.pos.f === pos.f) return
   updateProfile(p.id, (p) => ({ ...p, pos }))
+  try {
+    localStorage.setItem(POS_KEY + p.id, JSON.stringify(pos))
+  } catch {
+    // the debounced full save still covers it
+  }
 }
 
 /** Counts verses ("b.c.v") as read today for the active profile. */
@@ -139,23 +181,39 @@ export function markRead(ids: string[]) {
   }))
 }
 
-export function toggleHighlight(key: string): boolean {
+const before = (v1: number, o1: number, v2: number, o2: number) => v1 < v2 || (v1 === v2 && o1 < o2)
+
+/** Highlights a range for the active profile, merging any highlights it overlaps. */
+export function addHighlight(b: number, c: number, r: TextRange) {
   const p = active(state)
-  const on = !(key in p.hl)
+  const merged: Highlight = { id: Date.now().toString(36), b, c, ...r, t: Date.now() }
+  const absorbed = new Set<string>()
+  for (const h of p.hl) {
+    if (h.b !== b || h.c !== c) continue
+    if (before(h.ev, h.eo, merged.sv, merged.so) || before(merged.ev, merged.eo, h.sv, h.so)) continue
+    absorbed.add(h.id)
+    if (before(h.sv, h.so, merged.sv, merged.so)) Object.assign(merged, { sv: h.sv, so: h.so })
+    if (before(merged.ev, merged.eo, h.ev, h.eo)) Object.assign(merged, { ev: h.ev, eo: h.eo })
+  }
   setState((s) => ({
     ...s,
-    profiles: s.profiles.map((q) => {
-      if (q.id !== p.id) return q
-      const hl = { ...q.hl }
-      if (on) hl[key] = Date.now()
-      else delete hl[key]
-      return { ...q, hl }
-    }),
-    rwQueue: on
-      ? [...s.rwQueue, { pid: p.id, key, t: Date.now() }]
-      : s.rwQueue.filter((q) => !(q.pid === p.id && q.key === key)),
+    profiles: s.profiles.map((q) =>
+      q.id === p.id ? { ...q, hl: [...q.hl.filter((h) => !absorbed.has(h.id)), merged] } : q,
+    ),
+    rwQueue: [
+      ...s.rwQueue.filter((q) => !(q.pid === p.id && absorbed.has(q.id))),
+      { pid: p.id, id: merged.id, t: merged.t },
+    ],
   }))
-  return on
+}
+
+export function removeHighlight(id: string) {
+  const p = active(state)
+  setState((s) => ({
+    ...s,
+    profiles: s.profiles.map((q) => (q.id === p.id ? { ...q, hl: q.hl.filter((h) => h.id !== id) } : q)),
+    rwQueue: s.rwQueue.filter((q) => !(q.pid === p.id && q.id === id)),
+  }))
 }
 
 export function setSettings(patch: Partial<Settings>) {
@@ -174,6 +232,7 @@ export function deleteProfile(id: string) {
   setState((s) => {
     if (s.profiles.length < 2) return s
     const profiles = s.profiles.filter((p) => p.id !== id)
+    localStorage.removeItem(POS_KEY + id)
     return {
       ...s,
       profiles,

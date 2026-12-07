@@ -22,29 +22,36 @@ export async function syncReadwise(force = false): Promise<void> {
   if (!due.length) return scheduleSync()
   busy = true
   try {
-    const highlights = await Promise.all(
-      due.map(async (q) => {
-        const [b, c, v] = q.key.split('.').map(Number)
-        const text = (await loadBook(b))[c][v - 1]
-        return {
-          text,
-          title: 'The Book of Mormon',
-          author: 'Quick Book of Mormon',
-          category: 'books',
-          source_type: 'quick_book_of_mormon',
-          note: refLabel(b, c, v),
-          location: verseIndex(b, c, v) + 1,
-          location_type: 'order',
-          highlighted_at: new Date(q.t).toISOString(),
-        }
-      }),
-    )
-    const res = await fetch(`${API}/highlights/`, {
-      method: 'POST',
-      headers: { Authorization: `Token ${settings.rwToken}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ highlights }),
-    })
-    if (!res.ok) throw new Error(`Readwise responded ${res.status}`)
+    const { profiles } = getState()
+    const highlights = []
+    for (const q of due) {
+      const h = profiles.find((p) => p.id === q.pid)?.hl.find((h) => h.id === q.id)
+      if (!h) continue
+      const chapter = (await loadBook(h.b))[h.c]
+      const parts = []
+      for (let v = h.sv; v <= h.ev; v++) {
+        parts.push(chapter[v - 1].slice(v === h.sv ? h.so : 0, v === h.ev ? h.eo : undefined))
+      }
+      highlights.push({
+        text: parts.join(' '),
+        title: 'The Book of Mormon',
+        author: 'Quick Book of Mormon',
+        category: 'books',
+        source_type: 'quick_book_of_mormon',
+        note: refLabel(h.b, h.c, h.sv) + (h.ev > h.sv ? `–${h.ev}` : ''),
+        location: verseIndex(h.b, h.c, h.sv) + 1,
+        location_type: 'order',
+        highlighted_at: new Date(h.t).toISOString(),
+      })
+    }
+    const res = highlights.length
+      ? await fetch(`${API}/highlights/`, {
+          method: 'POST',
+          headers: { Authorization: `Token ${settings.rwToken}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ highlights }),
+        })
+      : null
+    if (res && !res.ok) throw new Error(`Readwise responded ${res.status}`)
     setState((s) => ({ ...s, rwQueue: s.rwQueue.filter((q) => !due.includes(q)) }))
   } finally {
     busy = false
