@@ -1,10 +1,21 @@
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react'
 import type { PointerEvent as RPointerEvent } from 'react'
 import { openPage } from '../App'
-import { BOOKS, chapterSync, loadBook, nextChapter, paragraphs, prevChapter, refLabel } from '../data'
+import { BOOKS, chapterSync, loadBook, nextChapter, paragraphs, prevChapter, rangeText, refLabel } from '../data'
 import { CalendarIcon, ChevronDown, GearIcon } from '../icons'
-import { scheduleSync } from '../readwise'
-import { active, addHighlight, getState, markRead, removeHighlight, setPos, setSettings, useStore } from '../store'
+import { scheduleNotePush, scheduleSync } from '../readwise'
+import {
+  active,
+  addHighlight,
+  getState,
+  markRead,
+  removeHighlight,
+  setHighlightNote,
+  setNote,
+  setPos,
+  setSettings,
+  useStore,
+} from '../store'
 import type { Highlight, Pos, TextRange } from '../store'
 
 const LONG_PRESS_MS = 450
@@ -57,22 +68,27 @@ function within(r: TextRange, v: number, len: number): [number, number] | null {
 
 /** Verse text split into plain, highlighted and currently-selected runs. */
 function VerseText({ text, v, hl, sel }: { text: string; v: number; hl: Highlight[]; sel: TextRange | null }) {
-  const marks = hl.map((h) => within(h, v, text.length)).filter((m) => m !== null)
+  const marks = hl.flatMap((h) => {
+    const m = within(h, v, text.length)
+    return m ? [{ s: m[0], e: m[1], h }] : []
+  })
   const selected = sel && within(sel, v, text.length)
   if (!marks.length && !selected) return <span className="t">{text}</span>
-  const cuts = [...new Set([0, text.length, ...marks.flat(), ...(selected ?? [])])].sort((a, b) => a - b)
+  const cuts = [...new Set([0, text.length, ...marks.flatMap((m) => [m.s, m.e]), ...(selected ?? [])])].sort((a, b) => a - b)
   return (
     <span className="t">
       {cuts.slice(0, -1).map((s, i) => {
         const part = text.slice(s, cuts[i + 1])
-        const cls =
-          selected && s >= selected[0] && s < selected[1]
-            ? 'sel'
-            : marks.some((m) => s >= m[0] && s < m[1])
-              ? 'hl'
-              : ''
-        return cls ? (
-          <mark key={s} className={cls}>
+        const mark = marks.find((m) => s >= m.s && s < m.e)
+        if (selected && s >= selected[0] && s < selected[1]) {
+          return (
+            <mark key={s} className="sel">
+              {part}
+            </mark>
+          )
+        }
+        return mark ? (
+          <mark key={s} className={mark.h.note?.trim() ? 'hl noted' : 'hl'} data-h={mark.h.id}>
             {part}
           </mark>
         ) : (
@@ -93,8 +109,12 @@ export function Reader({ active: isActive }: { active: boolean }) {
   const allHl = useStore((s) => active(s).hl)
   const name = useStore((s) => active(s).name)
   const color = useStore((s) => active(s).color)
-  const { format, fontSize, fullscreen, verseNumbers } = useStore((s) => s.settings)
+  const { format, fontSize, fullscreen, verseNumbers } = useStore((s) => active(s).settings)
   const [sel, setSel] = useState<TextRange | null>(null)
+  /** Id of the highlight whose note/delete sheet is open. */
+  const [editing, setEditing] = useState('')
+  const note = useStore((s) => active(s).notes[`${b}.${c}`])
+  const hasToken = useStore((s) => !!s.settings.rwToken)
   const [, bump] = useReducer((n: number) => n + 1, 0)
   const [dir, setDir] = useState<'next' | 'prev' | ''>('')
   const [picker, setPicker] = useState(false)
@@ -191,6 +211,7 @@ export function Reader({ active: isActive }: { active: boolean }) {
   useEffect(() => {
     if (!isActive) return
     const onKey = (e: KeyboardEvent) => {
+      if ((e.target as Element).closest?.('textarea, input')) return
       if (e.key === 'ArrowRight') goNext()
       else if (e.key === 'ArrowLeft') goPrev()
     }
@@ -219,7 +240,7 @@ export function Reader({ active: isActive }: { active: boolean }) {
   }, [])
 
   const onPointerDown = (e: RPointerEvent) => {
-    if (!e.isPrimary || e.button !== 0 || (e.target as Element).closest('button')) return
+    if (!e.isPrimary || e.button !== 0 || (e.target as Element).closest('button, .notes')) return
     const s = g.current
     clearTimeout(s.timer)
     Object.assign(s, { on: true, x: e.clientX, y: e.clientY, t: Date.now(), long: false })
@@ -259,10 +280,10 @@ export function Reader({ active: isActive }: { active: boolean }) {
     if (a && r) {
       anchor.current = null
       select(null)
-      // Press and hold on an existing highlight, without dragging, removes it.
+      // Press and hold on an existing highlight, without dragging, opens it like a tap.
       const dragged = r.sv !== a.v || r.ev !== a.v || r.so !== a.s || r.eo !== a.e
       const existing = hl.find((h) => !before(a.v, a.s, h.sv, h.so) && before(a.v, a.s, h.ev, h.eo))
-      if (existing && !dragged) removeHighlight(existing.id)
+      if (existing && !dragged) setEditing(existing.id)
       else if (r.sv !== r.ev || r.eo > r.so) {
         addHighlight(b, c, r)
         scheduleSync()
@@ -277,6 +298,11 @@ export function Reader({ active: isActive }: { active: boolean }) {
       if (dx < 0) goNext()
       else goPrev()
     } else if (Math.hypot(dx, dy) < 10 && dt < 350) {
+      const tapped = (e.target as Element).closest<HTMLElement>('mark.hl')?.dataset.h
+      if (tapped) {
+        s.lastTap = 0
+        return setEditing(tapped)
+      }
       const now = Date.now()
       if (now - s.lastTap < DOUBLE_TAP_MS) {
         s.lastTap = 0
@@ -293,6 +319,7 @@ export function Reader({ active: isActive }: { active: boolean }) {
 
   const hl = allHl.some((h) => h.b === b && h.c === c) ? allHl.filter((h) => h.b === b && h.c === c) : NO_HIGHLIGHTS
   const book = BOOKS[b]
+  const editingHl = editing ? hl.find((h) => h.id === editing) : undefined
   const verseNode = (n: number) => (
     <span key={n} data-v={n} className="v">
       {verseNumbers && <sup>{n}</sup>}
@@ -341,6 +368,28 @@ export function Reader({ active: isActive }: { active: boolean }) {
             {format === 'verse'
               ? verses.map((_, i) => <p key={i}>{verseNode(i + 1)}</p>)
               : paragraphs(verses).map((p) => <p key={p[0]}>{p.map(verseNode)}</p>)}
+            <section className="notes">
+              <label htmlFor="chapter-notes">Notes</label>
+              <textarea
+                id="chapter-notes"
+                rows={3}
+                placeholder={`Your notes on ${refLabel(b, c)}`}
+                value={note?.text ?? ''}
+                onChange={(e) => {
+                  setNote(b, c, e.target.value)
+                  if (hasToken) scheduleNotePush()
+                }}
+              />
+              <small role="status">
+                {!hasToken
+                  ? 'Saved on this device'
+                  : note?.dirty
+                    ? 'Saved on this device · waiting to sync with Readwise'
+                    : note
+                      ? 'Synced with Readwise'
+                      : 'Notes sync with Readwise'}
+              </small>
+            </section>
             {nextChapter(b, c) && (
               <button className="next-chapter" onClick={() => go(nextChapter(b, c), 'next')}>
                 Next chapter
@@ -350,6 +399,18 @@ export function Reader({ active: isActive }: { active: boolean }) {
           </article>
         )}
       </div>
+
+      {editingHl && verses && (
+        <HighlightSheet
+          key={editingHl.id}
+          h={editingHl}
+          text={rangeText(verses, editingHl)}
+          onClose={() => {
+            setEditing('')
+            scheduleSync()
+          }}
+        />
+      )}
 
       {picker && (
         <ChapterPicker
@@ -363,6 +424,42 @@ export function Reader({ active: isActive }: { active: boolean }) {
         />
       )}
     </>
+  )
+}
+
+/** Bottom sheet for one highlight: add a note, or delete it in two taps. */
+function HighlightSheet({ h, text, onClose }: { h: Highlight; text: string; onClose: () => void }) {
+  const [confirming, setConfirming] = useState(false)
+  return (
+    <div className="sheet-backdrop bottom" onClick={onClose}>
+      <div className="sheet highlight-sheet" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Highlight">
+        <small>{refLabel(h.b, h.c, h.sv) + (h.ev > h.sv ? `–${h.ev}` : '')}</small>
+        <blockquote>{text}</blockquote>
+        <label htmlFor="highlight-note">Note</label>
+        <textarea
+          id="highlight-note"
+          rows={3}
+          placeholder="Add a note to this highlight"
+          value={h.note ?? ''}
+          onChange={(e) => setHighlightNote(h.id, e.target.value)}
+        />
+        <div className="sheet-actions">
+          <button
+            className={confirming ? 'danger confirm' : 'danger'}
+            onClick={() => {
+              if (!confirming) return setConfirming(true)
+              removeHighlight(h.id)
+              onClose()
+            }}
+          >
+            {confirming ? 'Tap again to delete' : 'Delete highlight'}
+          </button>
+          <button className="primary" onClick={onClose}>
+            Done
+          </button>
+        </div>
+      </div>
+    </div>
   )
 }
 

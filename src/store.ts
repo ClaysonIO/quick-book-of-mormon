@@ -24,6 +24,12 @@ export interface Highlight {
   eo: number
   /** Time highlighted. */
   t: number
+  /** The reader's own note on this highlight. */
+  note?: string
+  /** Id of this highlight in Readwise, once sent. */
+  rwId?: number
+  /** The note changed since it was last sent to Readwise. */
+  dirty?: boolean
 }
 
 export type TextRange = Pick<Highlight, 'sv' | 'so' | 'ev' | 'eo'>
@@ -38,17 +44,35 @@ export interface Profile {
   /** Verses already counted today, so re-reading does not count twice. */
   seen: { d: string; ids: string[] }
   hl: Highlight[]
+  /** Chapter notes, keyed "b.c". */
+  notes: Record<string, Note>
+  /** Reading preferences; each profile has its own. */
+  settings: ProfileSettings
+}
+
+export interface Note {
+  text: string
+  /** Time last edited. */
+  t: number
+  /** Id of the Readwise highlight that holds this note, once synced. */
+  rwId?: number
+  /** Edited locally and not yet sent to Readwise. */
+  dirty?: boolean
 }
 
 export type Theme = 'system' | 'light' | 'dark'
 export type Format = 'verse' | 'paragraph'
 
-export interface Settings {
+export interface ProfileSettings {
   theme: Theme
   format: Format
   fontSize: number
   fullscreen: boolean
   verseNumbers: boolean
+}
+
+/** Settings shared by every profile on this device. */
+export interface Settings {
   rwToken: string
 }
 
@@ -58,6 +82,8 @@ export interface State {
   settings: Settings
   /** Highlights waiting to be sent to Readwise. */
   rwQueue: { pid: string; id: string; t: number }[]
+  /** Readwise ids of highlights deleted here that still need deleting there. */
+  rwDeletes: number[]
 }
 
 const KEY = 'qbom:v1'
@@ -65,7 +91,15 @@ const KEY = 'qbom:v1'
 const POS_KEY = 'qbom:pos:'
 const COLORS = ['#2f7f9f', '#b0613a', '#5d8a3c', '#8a5aa8', '#b8892b', '#b04a6a']
 
-function newProfile(name: string, n: number): Profile {
+const DEFAULTS: ProfileSettings = {
+  theme: 'system',
+  format: 'verse',
+  fontSize: 19,
+  fullscreen: false,
+  verseNumbers: true,
+}
+
+function newProfile(name: string, n: number, settings = DEFAULTS): Profile {
   return {
     id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
     name,
@@ -74,14 +108,12 @@ function newProfile(name: string, n: number): Profile {
     days: {},
     seen: { d: '', ids: [] },
     hl: [],
+    notes: {},
+    settings,
   }
 }
 
 function load(): State {
-  const defaults: Settings = { theme: 'system', format: 'verse', fontSize: 19, fullscreen: false,
-    verseNumbers: true,
-    rwToken: '',
-  }
   try {
     const s = JSON.parse(localStorage.getItem(KEY) ?? 'null') as State | null
     if (s?.profiles?.length) {
@@ -89,6 +121,9 @@ function load(): State {
       for (const p of s.profiles) {
         const pos = JSON.parse(localStorage.getItem(POS_KEY + p.id) ?? 'null') as Pos | null
         if (pos) p.pos = pos
+        p.notes ??= {}
+        // Settings used to be shared; each profile starts from what was set then.
+        p.settings = { ...DEFAULTS, ...(p.settings ?? (s.settings as Partial<ProfileSettings>)) }
         // Early versions stored whole-verse highlights as { "b.c.v": time }.
         if (!Array.isArray(p.hl)) {
           p.hl = Object.entries(p.hl as Record<string, number>).map(([key, t]) => {
@@ -98,13 +133,13 @@ function load(): State {
         }
       }
       const rwQueue = (s.rwQueue ?? []).map((q) => ({ ...q, id: q.id ?? (q as { key?: string }).key }))
-      return { ...s, settings: { ...defaults, ...s.settings }, rwQueue }
+      return { ...s, settings: { rwToken: s.settings?.rwToken ?? '' }, rwQueue, rwDeletes: s.rwDeletes ?? [] }
     }
   } catch {
     // fall through to a fresh state
   }
   const me = newProfile('Me', 0)
-  return { profiles: [me, newProfile('Family', 1)], activeId: me.id, settings: defaults, rwQueue: [] }
+  return { profiles: [me, newProfile('Family', 1)], activeId: me.id, settings: { rwToken: '' }, rwQueue: [], rwDeletes: [] }
 }
 
 let state = load()
@@ -192,6 +227,7 @@ export function addHighlight(b: number, c: number, r: TextRange) {
     if (h.b !== b || h.c !== c) continue
     if (before(h.ev, h.eo, merged.sv, merged.so) || before(merged.ev, merged.eo, h.sv, h.so)) continue
     absorbed.add(h.id)
+    if (h.note) merged.note = merged.note ? `${merged.note}\n${h.note}` : h.note
     if (before(h.sv, h.so, merged.sv, merged.so)) Object.assign(merged, { sv: h.sv, so: h.so })
     if (before(merged.ev, merged.eo, h.ev, h.eo)) Object.assign(merged, { ev: h.ev, eo: h.eo })
   }
@@ -204,7 +240,17 @@ export function addHighlight(b: number, c: number, r: TextRange) {
       ...s.rwQueue.filter((q) => !(q.pid === p.id && absorbed.has(q.id))),
       { pid: p.id, id: merged.id, t: merged.t },
     ],
+    rwDeletes: [...s.rwDeletes, ...p.hl.filter((h) => absorbed.has(h.id) && h.rwId).map((h) => h.rwId!)],
   }))
+}
+
+/** Sets the reader's note on one of the active profile's highlights. */
+export function setHighlightNote(id: string, note: string) {
+  patchHighlight(active(state).id, id, (h) => ({ ...h, note, dirty: true }))
+}
+
+export function patchHighlight(pid: string, id: string, fn: (h: Highlight) => Highlight) {
+  updateProfile(pid, (p) => ({ ...p, hl: p.hl.map((h) => (h.id === id ? fn(h) : h)) }))
 }
 
 export function removeHighlight(id: string) {
@@ -213,15 +259,46 @@ export function removeHighlight(id: string) {
     ...s,
     profiles: s.profiles.map((q) => (q.id === p.id ? { ...q, hl: q.hl.filter((h) => h.id !== id) } : q)),
     rwQueue: s.rwQueue.filter((q) => !(q.pid === p.id && q.id === id)),
+    rwDeletes: [...s.rwDeletes, ...p.hl.filter((h) => h.id === id && h.rwId).map((h) => h.rwId!)],
   }))
 }
 
-export function setSettings(patch: Partial<Settings>) {
-  setState((s) => ({ ...s, settings: { ...s.settings, ...patch } }))
+/** Saves the active profile's note for a chapter. */
+export function setNote(b: number, c: number, text: string) {
+  const key = `${b}.${c}`
+  updateProfile(active(state).id, (p) => {
+    const old = p.notes[key]
+    if ((old?.text ?? '') === text) return p
+    const notes = { ...p.notes }
+    // An emptied note is kept until Readwise has been told to drop it.
+    if (!text && !old?.rwId) delete notes[key]
+    else notes[key] = { ...old, text, t: Date.now(), dirty: true }
+    return { ...p, notes }
+  })
+}
+
+/** Applies a change to one profile's note, e.g. after syncing. Returning null removes it. */
+export function patchNote(pid: string, key: string, fn: (n: Note | undefined) => Note | null) {
+  updateProfile(pid, (p) => {
+    const next = fn(p.notes[key])
+    const notes = { ...p.notes }
+    if (next) notes[key] = next
+    else delete notes[key]
+    return { ...p, notes }
+  })
+}
+
+/** Changes a reading preference for the active profile. */
+export function setSettings(patch: Partial<ProfileSettings>) {
+  updateProfile(active(state).id, (p) => ({ ...p, settings: { ...p.settings, ...patch } }))
+}
+
+export function setToken(rwToken: string) {
+  setState((s) => ({ ...s, settings: { ...s.settings, rwToken } }))
 }
 
 export function addProfile(name: string) {
-  setState((s) => ({ ...s, profiles: [...s.profiles, newProfile(name, s.profiles.length)] }))
+  setState((s) => ({ ...s, profiles: [...s.profiles, newProfile(name, s.profiles.length, { ...active(s).settings })] }))
 }
 
 export function renameProfile(id: string, name: string) {

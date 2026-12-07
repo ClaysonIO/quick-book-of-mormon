@@ -79,3 +79,12 @@ export function paragraphs(verses: string[]): number[][] {
   if (cur.length) out.push(cur)
   return out
 }
+
+/** The text covered by a range of verses and character offsets within one chapter. */
+export function rangeText(chapter: string[], r: { sv: number; so: number; ev: number; eo: number }): string {
+  const parts = []
+  for (let v = r.sv; v <= r.ev; v++) {
+    parts.push(chapter[v - 1].slice(v === r.sv ? r.so : 0, v === r.ev ? r.eo : undefined))
+  }
+  return parts.join(' ')
+}
