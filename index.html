@@ -12,7 +12,8 @@
     <script>
       // Apply the saved theme before first paint.
       try {
-        var t = (JSON.parse(localStorage.getItem('qbom:v1')) || {}).settings.theme
+        var s = JSON.parse(localStorage.getItem('qbom:v1'))
+        var t = s.profiles.filter(function (p) { return p.id === s.activeId })[0].settings.theme
       } catch (e) {}
       if (t !== 'light' && t !== 'dark') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
       document.documentElement.dataset.theme = t

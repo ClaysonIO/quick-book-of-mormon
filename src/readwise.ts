@@ -1,5 +1,6 @@
-import { BOOKS, loadBook, refLabel, verseIndex } from './data'
-import { getState, patchNote, setState } from './store'
+import { BOOKS, loadBook, rangeText, refLabel, verseIndex } from './data'
+import { getState, patchHighlight, patchNote, setState } from './store'
+import type { Highlight } from './store'
 
 const API = 'https://readwise.io/api/v2'
 /** Wait this long before sending, so an accidental highlight can be undone. */
@@ -13,50 +14,70 @@ export async function checkToken(token: string): Promise<boolean> {
   return res.status === 204
 }
 
-/** Sends queued highlights to Readwise. Failures stay queued for the next attempt. */
+const highlightRef = (h: Highlight) => refLabel(h.b, h.c, h.sv) + (h.ev > h.sv ? `–${h.ev}` : '')
+/** What goes in the Readwise note field: the reference, then the reader's own note. */
+const highlightNote = (h: Highlight) => (h.note?.trim() ? `${highlightRef(h)} — ${h.note.trim()}` : highlightRef(h))
+
+/**
+ * Brings Readwise up to date with highlights: deletes removed ones, sends new
+ * ones and updates changed notes. Anything that fails is retried next time.
+ */
 export async function syncReadwise(force = false): Promise<void> {
-  const { settings, rwQueue } = getState()
-  if (busy || !settings.rwToken || !rwQueue.length || !navigator.onLine) return
-  const now = Date.now()
-  const due = force ? rwQueue : rwQueue.filter((q) => now - q.t >= GRACE_MS)
-  if (!due.length) return scheduleSync()
+  if (busy || !getState().settings.rwToken || !navigator.onLine) return
   busy = true
+  let waiting = false
   try {
-    const { profiles } = getState()
-    const highlights = []
-    for (const q of due) {
-      const h = profiles.find((p) => p.id === q.pid)?.hl.find((h) => h.id === q.id)
-      if (!h) continue
-      const chapter = (await loadBook(h.b))[h.c]
-      const parts = []
-      for (let v = h.sv; v <= h.ev; v++) {
-        parts.push(chapter[v - 1].slice(v === h.sv ? h.so : 0, v === h.ev ? h.eo : undefined))
-      }
-      highlights.push({
-        text: parts.join(' '),
-        title: 'The Book of Mormon',
-        author: 'Quick Book of Mormon',
-        category: 'books',
-        source_type: 'quick_book_of_mormon',
-        note: refLabel(h.b, h.c, h.sv) + (h.ev > h.sv ? `–${h.ev}` : ''),
-        location: verseIndex(h.b, h.c, h.sv) + 1,
-        location_type: 'order',
-        highlighted_at: new Date(h.t).toISOString(),
-      })
+    for (const id of getState().rwDeletes) {
+      await api(`/highlights/${id}/`, { method: 'DELETE' })
+      setState((s) => ({ ...s, rwDeletes: s.rwDeletes.filter((d) => d !== id) }))
     }
-    const res = highlights.length
-      ? await fetch(`${API}/highlights/`, {
+
+    const now = Date.now()
+    for (const q of getState().rwQueue) {
+      if (!force && now - q.t < GRACE_MS) {
+        waiting = true
+        continue
+      }
+      const h = getState()
+        .profiles.find((p) => p.id === q.pid)
+        ?.hl.find((h) => h.id === q.id)
+      if (h && !h.rwId) {
+        // One request per highlight, so the id Readwise returns can be matched to it.
+        const created = await api<{ modified_highlights?: number[] }[]>('/highlights/', {
           method: 'POST',
-          headers: { Authorization: `Token ${settings.rwToken}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ highlights }),
+          body: JSON.stringify({
+            highlights: [
+              {
+                text: rangeText((await loadBook(h.b))[h.c], h),
+                title: 'The Book of Mormon',
+                author: 'Quick Book of Mormon',
+                category: 'books',
+                source_type: 'quick_book_of_mormon',
+                note: highlightNote(h),
+                location: verseIndex(h.b, h.c, h.sv) + 1,
+                location_type: 'order',
+                highlighted_at: new Date(h.t).toISOString(),
+              },
+            ],
+          }),
         })
-      : null
-    if (res && !res.ok) throw new Error(`Readwise responded ${res.status}`)
-    setState((s) => ({ ...s, rwQueue: s.rwQueue.filter((q) => !due.includes(q)) }))
+        const rwId = created?.[0]?.modified_highlights?.[0]
+        patchHighlight(q.pid, q.id, (cur) => ({ ...cur, rwId, dirty: cur.note !== h.note }))
+      }
+      setState((s) => ({ ...s, rwQueue: s.rwQueue.filter((x) => x !== q) }))
+    }
+
+    for (const p of getState().profiles) {
+      for (const h of p.hl) {
+        if (!h.dirty || !h.rwId) continue
+        await api(`/highlights/${h.rwId}/`, { method: 'PATCH', body: JSON.stringify({ note: highlightNote(h) }) })
+        patchHighlight(p.id, h.id, (cur) => ({ ...cur, dirty: cur.note !== h.note }))
+      }
+    }
   } finally {
     busy = false
   }
-  if (getState().rwQueue.length) scheduleSync()
+  if (waiting) scheduleSync()
 }
 
 export function scheduleSync() {

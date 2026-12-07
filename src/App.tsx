@@ -4,7 +4,7 @@ import { Calendar } from './pages/Calendar'
 import { Profiles } from './pages/Profiles'
 import { Reader } from './pages/Reader'
 import { SettingsPage } from './pages/Settings'
-import { useStore } from './store'
+import { active, useStore } from './store'
 
 export type Page = 'read' | 'calendar' | 'profiles' | 'settings'
 const TITLES: Record<Exclude<Page, 'read'>, string> = {
@@ -29,7 +29,7 @@ export const closePage = () => {
 }
 
 function useTheme() {
-  const theme = useStore((s) => s.settings.theme)
+  const theme = useStore((s) => active(s).settings.theme)
   useEffect(() => {
     const mq = matchMedia('(prefers-color-scheme: dark)')
     const apply = () => {

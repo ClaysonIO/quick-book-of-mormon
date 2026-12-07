@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { checkToken, syncNotes, syncReadwise } from '../readwise'
-import { setSettings, useStore } from '../store'
+import { active, setSettings, setToken as saveToken, useStore } from '../store'
 import type { Format, Theme } from '../store'
 
 function Segmented<T extends string>(props: { value: T; options: [T, string][]; onChange: (v: T) => void }) {
@@ -16,21 +16,23 @@ function Segmented<T extends string>(props: { value: T; options: [T, string][]; 
 }
 
 export function SettingsPage() {
-  const s = useStore((st) => st.settings)
+  const s = useStore((st) => active(st).settings)
+  const profileName = useStore((st) => active(st).name)
+  const rwToken = useStore((st) => st.settings.rwToken)
   const queued = useStore((st) => st.rwQueue.length)
-  const [token, setToken] = useState(s.rwToken)
+  const [token, setToken] = useState(rwToken)
   const [status, setStatus] = useState('')
 
   const connect = async () => {
     const t = token.trim()
     if (!t) {
-      setSettings({ rwToken: '' })
+      saveToken('')
       return setStatus('Readwise disconnected.')
     }
     setStatus('Checking…')
     try {
       if (!(await checkToken(t))) return setStatus('Readwise did not accept that token.')
-      setSettings({ rwToken: t })
+      saveToken(t)
       await syncReadwise(true)
       await syncNotes()
       setStatus('Connected. Highlights and chapter notes sync with Readwise.')
@@ -43,6 +45,7 @@ export function SettingsPage() {
     <>
       <section className="card setting">
         <h2>Appearance</h2>
+        <p className="hint">These apply to the profile “{profileName}”. Each profile keeps its own.</p>
         <label>Theme</label>
         <Segmented<Theme>
           value={s.theme}
@@ -89,7 +92,7 @@ export function SettingsPage() {
         <h2>Readwise</h2>
         <p className="hint">
           Paste your access token from readwise.io/access_token to send highlights to Readwise and keep chapter notes there. The token is stored
-          only on this device.
+          only on this device and is shared by all profiles.
         </p>
         <div className="add-row">
           <input
@@ -101,14 +104,14 @@ export function SettingsPage() {
             autoComplete="off"
           />
           <button className="primary" onClick={connect}>
-            {token.trim() || !s.rwToken ? 'Connect' : 'Disconnect'}
+            {token.trim() || !rwToken ? 'Connect' : 'Disconnect'}
           </button>
         </div>
         <p className="hint" role="status">
-          {status || (s.rwToken ? 'Connected.' : 'Not connected.')}
+          {status || (rwToken ? 'Connected.' : 'Not connected.')}
           {queued > 0 && ` ${queued} highlight${queued === 1 ? '' : 's'} waiting to sync.`}
         </p>
-        {s.rwToken && queued > 0 && (
+        {rwToken && queued > 0 && (
           <button
             className="link"
             onClick={() =>
@@ -126,7 +129,7 @@ export function SettingsPage() {
       <section className="card setting">
         <h2>Reading tips</h2>
         <p className="hint">
-          Swipe left or right to change chapters. Press and hold, then drag, to highlight text; press and hold a highlight to remove it. Double tap to hide or show
+          Swipe left or right to change chapters. Press and hold, then drag, to highlight text; tap a highlight to add a note or delete it. Double tap to hide or show
           the app bar.
         </p>
       </section>

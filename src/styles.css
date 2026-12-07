@@ -222,6 +222,14 @@ mark {
 mark.hl {
   background: var(--hl);
 }
+mark.hl {
+  cursor: pointer;
+}
+mark.hl.noted {
+  text-decoration: underline dotted;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+}
 mark.sel {
   background: color-mix(in oklab, var(--accent) 35%, transparent);
 }
@@ -340,6 +348,68 @@ mark.sel {
   background: var(--accent);
   color: var(--on-accent);
   font-weight: 700;
+}
+
+.sheet-backdrop.bottom {
+  align-items: flex-end;
+}
+.highlight-sheet {
+  margin-top: 0;
+  max-height: 85%;
+  padding: 18px 18px calc(env(safe-area-inset-bottom) + 18px);
+}
+.highlight-sheet small,
+.highlight-sheet label {
+  display: block;
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.highlight-sheet blockquote {
+  margin: 8px 0 16px;
+  padding-left: 12px;
+  border-left: 4px solid var(--hl);
+  font-family: 'Iowan Old Style', 'Palatino Linotype', Palatino, 'Noto Serif', Georgia, serif;
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.highlight-sheet textarea {
+  display: block;
+  width: 100%;
+  min-height: 5em;
+  margin-top: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+  font-size: max(16px, 1rem);
+  line-height: 1.5;
+  resize: vertical;
+  field-sizing: content;
+}
+.sheet-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-top: 16px;
+}
+.sheet-actions .danger {
+  height: 44px;
+  padding: 0 14px;
+  border-radius: 10px;
+}
+.sheet-actions .danger.confirm {
+  background: var(--danger);
+  color: var(--bg) !important;
+  font-weight: 600;
 }
 
 /* Secondary pages */
