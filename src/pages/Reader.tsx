@@ -1,7 +1,19 @@
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react'
 import type { PointerEvent as RPointerEvent } from 'react'
 import { openPage } from '../App'
-import { BOOKS, chapterSync, loadBook, nextChapter, paragraphs, prevChapter, rangeText, refLabel } from '../data'
+import {
+  BOOKS,
+  VOLUMES,
+  chapterSync,
+  chapterTitle,
+  loadBook,
+  nextChapter,
+  paragraphs,
+  prevChapter,
+  rangeText,
+  refLabel,
+  volumeOf,
+} from '../data'
 import { CalendarIcon, ChevronDown, GearIcon } from '../icons'
 import { scheduleNotePush, scheduleSync } from '../readwise'
 import {
@@ -10,6 +22,7 @@ import {
   getState,
   markRead,
   removeHighlight,
+  saveVolumePos,
   setHighlightNote,
   setNote,
   setPos,
@@ -114,6 +127,7 @@ export function Reader({ active: isActive }: { active: boolean }) {
   /** Id of the highlight whose note/delete sheet is open. */
   const [editing, setEditing] = useState('')
   const note = useStore((s) => active(s).notes[`${b}.${c}`])
+  const vpos = useStore((s) => active(s).vpos)
   const hasToken = useStore((s) => !!s.settings.rwToken)
   const [, bump] = useReducer((n: number) => n + 1, 0)
   const [dir, setDir] = useState<'next' | 'prev' | ''>('')
@@ -362,9 +376,10 @@ export function Reader({ active: isActive }: { active: boolean }) {
         {verses && (
           <article key={`${pid}:${b}:${c}`} className={`chapter ${format} ${dir}`}>
             <h2>
-              <small>{book.name}</small>
-              {book.verses.length > 1 ? `Chapter ${c + 1}` : book.name}
+              <small>{book.verses.length > 1 ? book.name : volumeOf(b).name}</small>
+              {chapterTitle(b, c)}
             </h2>
+            {book.notes?.[c] && <p className="superscription">{book.notes[c]}</p>}
             {format === 'verse'
               ? verses.map((_, i) => <p key={i}>{verseNode(i + 1)}</p>)
               : paragraphs(verses).map((p) => <p key={p[0]}>{p.map(verseNode)}</p>)}
@@ -392,7 +407,7 @@ export function Reader({ active: isActive }: { active: boolean }) {
             </section>
             {nextChapter(b, c) && (
               <button className="next-chapter" onClick={() => go(nextChapter(b, c), 'next')}>
-                Next chapter
+                Next {(BOOKS[nextChapter(b, c)![0]].unit ?? 'chapter').toLowerCase()}
                 <small>{refLabel(...nextChapter(b, c)!)}</small>
               </button>
             )}
@@ -417,9 +432,16 @@ export function Reader({ active: isActive }: { active: boolean }) {
           b={b}
           c={c}
           onClose={() => setPicker(false)}
-          onPick={(nb, nc) => {
+          vpos={vpos}
+          onPick={(nb, nc, pos) => {
             setPicker(false)
-            go([nb, nc], '')
+            const cur = active(getState()).pos
+            if (volumeOf(nb).id !== volumeOf(cur.b).id) saveVolumePos(volumeOf(cur.b).id, cur)
+            if (pos) {
+              left.current = null
+              setDir('')
+              setPos(pos)
+            } else go([nb, nc], '')
           }}
         />
       )}
@@ -463,39 +485,82 @@ function HighlightSheet({ h, text, onClose }: { h: Highlight; text: string; onCl
   )
 }
 
-function ChapterPicker(props: { b: number; c: number; onClose: () => void; onPick: (b: number, c: number) => void }) {
+function ChapterPicker(props: {
+  b: number
+  c: number
+  /** The profile's last place in other volumes. */
+  vpos?: Record<string, Pos>
+  onClose: () => void
+  onPick: (b: number, c: number, resume?: Pos) => void
+}) {
+  const [vol, setVol] = useState(() => volumeOf(props.b))
   const [open, setOpen] = useState(props.b)
+  const list = useRef<HTMLDivElement>(null)
   const current = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
-    current.current?.scrollIntoView({ block: 'center' })
-  }, [])
+    if (current.current) current.current.scrollIntoView({ block: 'center' })
+    else list.current?.scrollTo(0, 0)
+  }, [vol])
+  const resume = vol.id !== volumeOf(props.b).id ? props.vpos?.[vol.id] : undefined
+  const books = BOOKS.slice(vol.first, vol.first + vol.count)
   return (
     <div className="sheet-backdrop" onClick={props.onClose}>
-      <div className="sheet" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Go to chapter">
-        {BOOKS.map((book, i) => (
-          <div key={i} ref={i === props.b ? current : undefined}>
+      <div className="sheet picker" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Go to chapter">
+        <div className="segmented volumes" role="tablist">
+          {VOLUMES.map((v) => (
             <button
-              className={i === props.b ? 'book-row current' : 'book-row'}
-              onClick={() => (book.verses.length === 1 ? props.onPick(i, 0) : setOpen(open === i ? -1 : i))}
+              key={v.id}
+              role="tab"
+              aria-selected={v.id === vol.id}
+              aria-label={v.name}
+              onClick={() => {
+                setVol(v)
+                setOpen(v.id === volumeOf(props.b).id ? props.b : -1)
+              }}
             >
-              {book.name}
-              <small>{book.verses.length === 1 ? '1 chapter' : `${book.verses.length} chapters`}</small>
+              {v.short}
             </button>
-            {open === i && book.verses.length > 1 && (
-              <div className="chapter-grid">
-                {book.verses.map((_, ch) => (
+          ))}
+        </div>
+        <div className="picker-list" ref={list}>
+          <h3>{vol.name}</h3>
+          {resume && (
+            <button className="book-row resume" onClick={() => props.onPick(resume.b, resume.c, resume)}>
+              Continue where you left off
+              <small>{refLabel(resume.b, resume.c, resume.v)}</small>
+            </button>
+          )}
+          {books.map((book, n) => {
+            const i = vol.first + n
+            const unit = (book.unit ?? 'chapter').toLowerCase()
+            return (
+              <div key={i} ref={i === props.b ? current : undefined}>
+                {vol.count > 1 && (
                   <button
-                    key={ch}
-                    className={i === props.b && ch === props.c ? 'current' : ''}
-                    onClick={() => props.onPick(i, ch)}
+                    className={i === props.b ? 'book-row current' : 'book-row'}
+                    onClick={() => (book.verses.length === 1 ? props.onPick(i, 0) : setOpen(open === i ? -1 : i))}
                   >
-                    {ch + 1}
+                    {book.name}
+                    <small>{book.verses.length === 1 ? `1 ${unit}` : `${book.verses.length} ${unit}s`}</small>
                   </button>
-                ))}
+                )}
+                {(open === i || vol.count === 1) && book.verses.length > 1 && (
+                  <div className="chapter-grid">
+                    {book.verses.map((_, ch) => (
+                      <button
+                        key={ch}
+                        className={i === props.b && ch === props.c ? 'current' : ''}
+                        onClick={() => props.onPick(i, ch)}
+                      >
+                        {ch + 1}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
-            )}
-          </div>
-        ))}
+            )
+          })}
+        </div>
       </div>
     </div>
   )

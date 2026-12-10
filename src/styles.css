@@ -309,11 +309,52 @@ mark.sel {
 }
 .sheet {
   width: min(100%, 30em);
-  margin-top: calc(env(safe-area-inset-top) + 8px);
+  /* Leave the app bar area uncovered so tapping it closes the sheet. */
+  margin-top: calc(env(safe-area-inset-top) + var(--bar-h));
   padding: 8px 8px calc(env(safe-area-inset-bottom) + 16px);
   background: var(--bg);
   border-radius: 16px 16px 0 0;
   overflow-y: auto;
+}
+.sheet.picker {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: 0;
+}
+.volumes {
+  flex: none;
+  margin: 4px 4px 0;
+}
+.segmented button[aria-selected='true'] {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+.picker-list {
+  flex: 1;
+  overflow-y: auto;
+  padding-bottom: calc(env(safe-area-inset-bottom) + 16px);
+}
+.picker-list h3 {
+  margin: 14px 12px 4px;
+  font-size: 0.8rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.book-row.resume {
+  margin-bottom: 4px;
+  background: var(--surface);
+  color: var(--accent);
+  font-weight: 600;
+}
+.superscription {
+  text-align: center;
+  font-style: italic;
+  color: var(--muted);
+  text-indent: 0 !important;
+  margin: -0.4em 0 1.2em !important;
 }
 .book-row {
   display: flex;
