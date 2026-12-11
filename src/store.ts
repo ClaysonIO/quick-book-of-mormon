@@ -48,6 +48,8 @@ export interface Profile {
   notes: Record<string, Note>
   /** Reading preferences; each profile has its own. */
   settings: ProfileSettings
+  /** Where this profile last was in each volume it has left, keyed by volume id. */
+  vpos?: Record<string, Pos>
 }
 
 export interface Note {
@@ -199,6 +201,11 @@ export function setPos(pos: Pos) {
   } catch {
     // the debounced full save still covers it
   }
+}
+
+/** Remembers the active profile's place in a volume it is leaving. */
+export function saveVolumePos(volume: string, pos: Pos) {
+  updateProfile(active(state).id, (p) => ({ ...p, vpos: { ...p.vpos, [volume]: pos } }))
 }
 
 /** Counts verses ("b.c.v") as read today for the active profile. */

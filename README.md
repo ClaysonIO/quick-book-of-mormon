@@ -1,6 +1,8 @@
 # Quick Book of Mormon
 
-A fast, offline-first Book of Mormon reader (PWA, React + TypeScript).
+A fast, offline-first reader for the Book of Mormon and the rest of the standard
+works — Old and New Testament (KJV), Doctrine and Covenants, Pearl of Great
+Price (PWA, React + TypeScript).
 
 - Opens straight to where you left off; each profile is an always-on bookmark.
 - Verse-by-verse or paragraph format, light and dark themes.

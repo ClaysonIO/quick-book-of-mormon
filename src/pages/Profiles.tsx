@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { closePage } from '../App'
-import { TOTAL_VERSES, refLabel, verseIndex } from '../data'
+import { refLabel, verseIndex, volumeOf, volumeVerses } from '../data'
 import { addProfile, dayKey, deleteProfile, renameProfile, switchProfile, useStore } from '../store'
 
 export function Profiles() {
@@ -14,7 +14,8 @@ export function Profiles() {
     <>
       <ul className="list">
         {profiles.map((p) => {
-          const pct = Math.round((verseIndex(p.pos.b, p.pos.c, p.pos.v) / TOTAL_VERSES) * 100)
+          const vol = volumeOf(p.pos.b)
+          const pct = Math.round((verseIndex(p.pos.b, p.pos.c, p.pos.v) / volumeVerses(vol)) * 100)
           return (
             <li key={p.id} className={p.id === activeId ? 'card current' : 'card'}>
               <button
@@ -46,7 +47,8 @@ export function Profiles() {
                     <strong>{p.name}</strong>
                   )}
                   <small>
-                    {refLabel(p.pos.b, p.pos.c, p.pos.v)} · {pct}%{p.days[today] ? ' · read today' : ''}
+                    {refLabel(p.pos.b, p.pos.c, p.pos.v)} · {pct}% of {vol.short}
+                    {p.days[today] ? ' · read today' : ''}
                   </small>
                   <span className="progress">
                     <span style={{ width: `${pct}%`, background: p.color }} />

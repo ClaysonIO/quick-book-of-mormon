@@ -1,4 +1,4 @@
-import { BOOKS, loadBook, rangeText, refLabel, verseIndex } from './data'
+import { BOOKS, loadBook, rangeText, refLabel, verseIndex, volumeOf } from './data'
 import { getState, patchHighlight, patchNote, setState } from './store'
 import type { Highlight } from './store'
 
@@ -13,6 +13,9 @@ export async function checkToken(token: string): Promise<boolean> {
   const res = await fetch(`${API}/auth/`, { headers: { Authorization: `Token ${token}` } })
   return res.status === 204
 }
+
+/** Each volume is a separate book in Readwise. */
+const volumeTitle = (b: number) => (volumeOf(b).id === 'bom' ? 'The Book of Mormon' : volumeOf(b).name)
 
 const highlightRef = (h: Highlight) => refLabel(h.b, h.c, h.sv) + (h.ev > h.sv ? `–${h.ev}` : '')
 /** What goes in the Readwise note field: the reference, then the reader's own note. */
@@ -49,7 +52,7 @@ export async function syncReadwise(force = false): Promise<void> {
             highlights: [
               {
                 text: rangeText((await loadBook(h.b))[h.c], h),
-                title: 'The Book of Mormon',
+                title: volumeTitle(h.b),
                 author: 'Quick Book of Mormon',
                 category: 'books',
                 source_type: 'quick_book_of_mormon',
@@ -128,7 +131,7 @@ export async function pushNotes(): Promise<void> {
                 {
                   text: noteLabel(b, c, p.name),
                   note: note.text,
-                  title: 'The Book of Mormon',
+                  title: volumeTitle(b),
                   author: 'Quick Book of Mormon',
                   category: 'books',
                   source_type: SOURCE,

@@ -4,20 +4,44 @@ export interface BookMeta {
   name: string
   /** Verse count for each chapter. */
   verses: number[]
+  /** Short name used in references, when different from the name (e.g. "D&C"). */
+  ref?: string
+  /** What a chapter is called in this book, when not "Chapter" (e.g. "Section", "Psalm"). */
+  unit?: string
+  /** Superscriptions shown under a chapter heading, keyed by chapter index. */
+  notes?: Record<string, string>
 }
 
-export const BOOKS: BookMeta[] = meta
+export interface Volume {
+  id: string
+  name: string
+  short: string
+  /** Position in the volume list. */
+  order: number
+  /** Index of the volume's first book, and how many books it has. */
+  first: number
+  count: number
+}
 
-/** Number of verses that come before each book. */
-const BOOK_OFFSET: number[] = []
-export const TOTAL_VERSES = BOOKS.reduce((n, b) => {
-  BOOK_OFFSET.push(n)
-  return n + b.verses.reduce((a, c) => a + c, 0)
-}, 0)
+// Book indexes are saved in bookmarks and highlights. The Book of Mormon was
+// the first volume, so its books are 0-14 and other volumes follow.
+export const BOOKS: BookMeta[] = meta.books
+export const VOLUMES: Volume[] = [...meta.volumes].sort((a, b) => a.order - b.order)
 
-/** 0-based position of a verse in the whole book. */
+export const volumeOf = (b: number): Volume => VOLUMES.find((v) => b >= v.first && b < v.first + v.count)!
+
+const bookVerses = (b: number) => BOOKS[b].verses.reduce((a, c) => a + c, 0)
+
+export function volumeVerses(vol: Volume): number {
+  let n = 0
+  for (let b = vol.first; b < vol.first + vol.count; b++) n += bookVerses(b)
+  return n
+}
+
+/** 0-based position of a verse within its volume. */
 export function verseIndex(b: number, c: number, v: number): number {
-  let n = BOOK_OFFSET[b]
+  let n = 0
+  for (let i = volumeOf(b).first; i < b; i++) n += bookVerses(i)
   for (let i = 0; i < c; i++) n += BOOKS[b].verses[i]
   return n + v - 1
 }
@@ -25,17 +49,23 @@ export function verseIndex(b: number, c: number, v: number): number {
 export function refLabel(b: number, c: number, v?: number): string {
   const book = BOOKS[b]
   const ch = book.verses.length > 1 ? ` ${c + 1}` : v ? ' 1' : ''
-  return `${book.name}${ch}${v ? `:${v}` : ''}`
+  return `${book.ref ?? book.name}${ch}${v ? `:${v}` : ''}`
 }
 
+/** Heading for a chapter, e.g. "Chapter 3", "Section 76", "Psalm 23". */
+export const chapterTitle = (b: number, c: number) =>
+  BOOKS[b].verses.length > 1 ? `${BOOKS[b].unit ?? 'Chapter'} ${c + 1}` : BOOKS[b].name
+
+/** The chapter after this one, staying within the volume. */
 export function nextChapter(b: number, c: number): [number, number] | null {
   if (c + 1 < BOOKS[b].verses.length) return [b, c + 1]
-  return b + 1 < BOOKS.length ? [b + 1, 0] : null
+  const vol = volumeOf(b)
+  return b + 1 < vol.first + vol.count ? [b + 1, 0] : null
 }
 
 export function prevChapter(b: number, c: number): [number, number] | null {
   if (c > 0) return [b, c - 1]
-  return b > 0 ? [b - 1, BOOKS[b - 1].verses.length - 1] : null
+  return b > volumeOf(b).first ? [b - 1, BOOKS[b - 1].verses.length - 1] : null
 }
 
 type BookText = string[][]
