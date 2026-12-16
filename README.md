@@ -1,4 +1,4 @@
-# Quick Book of Mormon
+# Quick Scriptures
 
 A fast, offline-first reader for the Book of Mormon and the rest of the standard
 works — Old and New Testament (KJV), Doctrine and Covenants, Pearl of Great

@@ -95,6 +95,8 @@ addEventListener('online', () => syncReadwise().catch(() => {}))
 // text is a fixed label naming the chapter and profile, and the note field
 // holds what the user wrote.
 
+// The Readwise author and source type keep the app's original name so highlights
+// stay in the books Readwise already has for them.
 const SOURCE = 'quick_book_of_mormon'
 const noteLabel = (b: number, c: number, profile: string) => `Notes on ${refLabel(b, c)} (${profile})`
 
