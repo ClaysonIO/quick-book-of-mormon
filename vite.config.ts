@@ -11,9 +11,9 @@ export default defineConfig({
       includeAssets: ['icon.svg', 'apple-touch-icon.png'],
       workbox: { globPatterns: ['**/*.{js,css,html,svg,png,json}'] },
       manifest: {
-        name: 'Quick Book of Mormon',
-        short_name: 'Book of Mormon',
-        description: 'A fast Book of Mormon reader with profiles, highlights and a reading calendar.',
+        name: 'Quick Scriptures',
+        short_name: 'Scriptures',
+        description: 'A fast scripture reader with profiles, highlights and a reading calendar.',
         display: 'standalone',
         start_url: '.',
         scope: '.',
