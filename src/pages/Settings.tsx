@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { checkToken, syncNotes, syncReadwise } from '../readwise'
-import { active, setSettings, setToken as saveToken, useStore } from '../store'
+import { active, exportBackup, importBackup, setSettings, setToken as saveToken, useStore } from '../store'
 import type { Format, Theme } from '../store'
 
 function Segmented<T extends string>(props: { value: T; options: [T, string][]; onChange: (v: T) => void }) {
@@ -38,6 +38,41 @@ export function SettingsPage() {
       setStatus('Connected. Highlights and chapter notes sync with Readwise.')
     } catch {
       setStatus('Could not reach Readwise. Check your connection and try again.')
+    }
+  }
+
+  const fileInput = useRef<HTMLInputElement>(null)
+  const [backupStatus, setBackupStatus] = useState('')
+
+  const saveBackup = async () => {
+    const name = `quick-scriptures-${new Date().toISOString().slice(0, 10)}.json`
+    const file = new File([exportBackup()], name, { type: 'application/json' })
+    // On phones the share sheet is the dependable way to save a file from an installed app.
+    if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) {
+      try {
+        await navigator.share({ files: [file] })
+        return setBackupStatus('Backup shared.')
+      } catch (e) {
+        if ((e as Error).name === 'AbortError') return
+        // fall through to a plain download
+      }
+    }
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(file)
+    a.download = name
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(a.href), 10_000)
+    setBackupStatus('Backup saved.')
+  }
+
+  const restoreBackup = async (file: File | undefined) => {
+    if (!file) return
+    if (!confirm('Replace everything on this device with this backup? Profiles, reading history, highlights and notes here now will be lost.')) return
+    try {
+      importBackup(await file.text())
+      location.reload()
+    } catch {
+      setBackupStatus('That file is not a Quick Scriptures backup.')
     }
   }
 
@@ -123,6 +158,37 @@ export function SettingsPage() {
           >
             Sync now
           </button>
+        )}
+      </section>
+
+      <section className="card setting">
+        <h2>Backup</h2>
+        <p className="hint">
+          Everything is kept only on this device, and removing the app erases it. Save a backup file to keep your profiles, bookmarks, reading
+          history, highlights and notes, or to move them to another device. The file includes your Readwise token, so keep it private.
+        </p>
+        <div className="add-row backup-row">
+          <button className="primary" onClick={saveBackup}>
+            Save backup
+          </button>
+          <button className="primary" onClick={() => fileInput.current?.click()}>
+            Restore backup
+          </button>
+          <input
+            ref={fileInput}
+            type="file"
+            accept="application/json,.json"
+            hidden
+            onChange={(e) => {
+              restoreBackup(e.target.files?.[0])
+              e.target.value = ''
+            }}
+          />
+        </div>
+        {backupStatus && (
+          <p className="hint" role="status">
+            {backupStatus}
+          </p>
         )}
       </section>
 

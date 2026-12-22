@@ -115,28 +115,39 @@ function newProfile(name: string, n: number, settings = DEFAULTS): Profile {
   }
 }
 
+/** Brings saved or imported data up to the current shape. Returns null if it holds no profiles. */
+function normalize(s: State | null, savedPos?: (id: string) => Pos | null): State | null {
+  if (!Array.isArray(s?.profiles) || !s.profiles.length) return null
+  if (!s.profiles.some((p) => p.id === s.activeId)) s.activeId = s.profiles[0].id
+  for (const p of s.profiles) {
+    const pos = savedPos?.(p.id)
+    if (pos) p.pos = pos
+    p.pos ??= { b: 0, c: 0, v: 1 }
+    p.days ??= {}
+    p.seen ??= { d: '', ids: [] }
+    p.hl ??= []
+    p.notes ??= {}
+    // Settings used to be shared; each profile starts from what was set then.
+    p.settings = { ...DEFAULTS, ...(p.settings ?? (s.settings as Partial<ProfileSettings>)) }
+    // Early versions stored whole-verse highlights as { "b.c.v": time }.
+    if (!Array.isArray(p.hl)) {
+      p.hl = Object.entries(p.hl as Record<string, number>).map(([key, t]) => {
+        const [b, c, v] = key.split('.').map(Number)
+        return { id: key, b, c, sv: v, so: 0, ev: v, eo: 1e9, t }
+      })
+    }
+  }
+  const rwQueue = (s.rwQueue ?? []).map((q) => ({ ...q, id: q.id ?? (q as { key?: string }).key }))
+  return { ...s, settings: { rwToken: s.settings?.rwToken ?? '' }, rwQueue, rwDeletes: s.rwDeletes ?? [] }
+}
+
 function load(): State {
   try {
-    const s = JSON.parse(localStorage.getItem(KEY) ?? 'null') as State | null
-    if (s?.profiles?.length) {
-      if (!s.profiles.some((p) => p.id === s.activeId)) s.activeId = s.profiles[0].id
-      for (const p of s.profiles) {
-        const pos = JSON.parse(localStorage.getItem(POS_KEY + p.id) ?? 'null') as Pos | null
-        if (pos) p.pos = pos
-        p.notes ??= {}
-        // Settings used to be shared; each profile starts from what was set then.
-        p.settings = { ...DEFAULTS, ...(p.settings ?? (s.settings as Partial<ProfileSettings>)) }
-        // Early versions stored whole-verse highlights as { "b.c.v": time }.
-        if (!Array.isArray(p.hl)) {
-          p.hl = Object.entries(p.hl as Record<string, number>).map(([key, t]) => {
-            const [b, c, v] = key.split('.').map(Number)
-            return { id: key, b, c, sv: v, so: 0, ev: v, eo: 1e9, t }
-          })
-        }
-      }
-      const rwQueue = (s.rwQueue ?? []).map((q) => ({ ...q, id: q.id ?? (q as { key?: string }).key }))
-      return { ...s, settings: { rwToken: s.settings?.rwToken ?? '' }, rwQueue, rwDeletes: s.rwDeletes ?? [] }
-    }
+    const s = normalize(
+      JSON.parse(localStorage.getItem(KEY) ?? 'null') as State | null,
+      (id) => JSON.parse(localStorage.getItem(POS_KEY + id) ?? 'null') as Pos | null,
+    )
+    if (s) return s
   } catch {
     // fall through to a fresh state
   }
@@ -328,4 +339,33 @@ export function deleteProfile(id: string) {
 
 export function switchProfile(id: string) {
   setState((s) => ({ ...s, activeId: id }))
+}
+
+// ---- Backup ----
+
+const BACKUP_APP = 'quick-scriptures'
+
+/** Everything the app stores, as the text of a backup file. */
+export function exportBackup(): string {
+  return JSON.stringify({ app: BACKUP_APP, version: 1, exported: new Date().toISOString(), state })
+}
+
+/**
+ * Replaces everything on this device with the contents of a backup file.
+ * Throws if the text is not a backup. The caller should reload the page afterwards.
+ */
+export function importBackup(text: string) {
+  const file = JSON.parse(text) as { app?: string; state?: State } | null
+  const profiles = file?.state?.profiles
+  const valid =
+    file?.app === BACKUP_APP &&
+    Array.isArray(profiles) &&
+    profiles.every((p) => p && typeof p.id === 'string' && typeof p.name === 'string')
+  const next = valid ? normalize(file.state!) : null
+  if (!next) throw new Error('Not a Quick Scriptures backup')
+  for (const p of state.profiles) localStorage.removeItem(POS_KEY + p.id)
+  state = next
+  for (const p of next.profiles) localStorage.setItem(POS_KEY + p.id, JSON.stringify(p.pos))
+  flush()
+  listeners.forEach((l) => l())
 }

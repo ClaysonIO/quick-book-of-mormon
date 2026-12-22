@@ -560,6 +560,11 @@ input:not([type='range']) {
   color: var(--on-accent);
   font-weight: 600;
 }
+.backup-row .primary {
+  flex: 1;
+  padding: 0 8px;
+  white-space: nowrap;
+}
 .primary:disabled {
   opacity: 0.45;
 }
