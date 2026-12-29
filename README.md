@@ -7,7 +7,7 @@ Price (PWA, React + TypeScript).
 - Opens straight to where you left off; each profile is an always-on bookmark.
 - Verse-by-verse or paragraph format, light and dark themes.
 - Scroll to read, swipe left/right to change chapters, double tap to hide the app bar.
-- Press, hold and drag to highlight text; highlights can be sent to Readwise.
+- Press, hold and drag to highlight text; highlights sync both ways with Readwise, so they follow you to other devices.
 - Notes at the end of each chapter, kept on the device and synced with Readwise when connected.
 - A GitHub-style yearly calendar of what each profile has read.
 

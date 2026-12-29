@@ -46,6 +46,18 @@ export function verseIndex(b: number, c: number, v: number): number {
   return n + v - 1
 }
 
+/** The verse at a 0-based position within a volume: the reverse of verseIndex. */
+export function verseAt(vol: Volume, index: number): [number, number, number] | null {
+  if (index < 0) return null
+  for (let b = vol.first; b < vol.first + vol.count; b++) {
+    for (let c = 0; c < BOOKS[b].verses.length; c++) {
+      if (index < BOOKS[b].verses[c]) return [b, c, index + 1]
+      index -= BOOKS[b].verses[c]
+    }
+  }
+  return null
+}
+
 export function refLabel(b: number, c: number, v?: number): string {
   const book = BOOKS[b]
   const ch = book.verses.length > 1 ? ` ${c + 1}` : v ? ' 1' : ''
@@ -117,4 +129,15 @@ export function rangeText(chapter: string[], r: { sv: number; so: number; ev: nu
     parts.push(chapter[v - 1].slice(v === r.sv ? r.so : 0, v === r.ev ? r.eo : undefined))
   }
   return parts.join(' ')
+}
+
+/** Where a text appears in a chapter, given the verse it starts in: the reverse of rangeText. */
+export function findRange(chapter: string[], sv: number, text: string) {
+  const first = chapter[sv - 1]
+  const so = first === undefined || !text ? -1 : chapter.slice(sv - 1).join(' ').indexOf(text)
+  if (so < 0 || so >= first.length) return null
+  let ev = sv
+  let eo = so + text.length
+  while (eo > chapter[ev - 1].length) eo -= chapter[ev++ - 1].length + 1
+  return { sv, so, ev, eo }
 }
