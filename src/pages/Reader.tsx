@@ -15,7 +15,7 @@ import {
   volumeOf,
 } from '../data'
 import { CalendarIcon, ChevronDown, GearIcon } from '../icons'
-import { scheduleNotePush, scheduleSync } from '../readwise'
+import { scheduleSync } from '../readwise'
 import {
   active,
   addHighlight,
@@ -392,7 +392,7 @@ export function Reader({ active: isActive }: { active: boolean }) {
                 value={note?.text ?? ''}
                 onChange={(e) => {
                   setNote(b, c, e.target.value)
-                  if (hasToken) scheduleNotePush()
+                  if (hasToken) scheduleSync(2000)
                 }}
               />
               <small role="status">

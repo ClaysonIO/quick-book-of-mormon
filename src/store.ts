@@ -50,6 +50,8 @@ export interface Profile {
   settings: ProfileSettings
   /** Where this profile last was in each volume it has left, keyed by volume id. */
   vpos?: Record<string, Pos>
+  /** Names this profile had before, which its older items in Readwise still carry. */
+  aka?: string[]
 }
 
 export interface Note {
@@ -86,6 +88,8 @@ export interface State {
   rwQueue: { pid: string; id: string; t: number }[]
   /** Readwise ids of highlights deleted here that still need deleting there. */
   rwDeletes: number[]
+  /** What belonged to profiles deleted here, so syncing does not bring it back. */
+  rwIgnore?: { names: string[]; ids: number[] }
 }
 
 const KEY = 'qbom:v1'
@@ -234,6 +238,12 @@ export function markRead(ids: string[]) {
   }))
 }
 
+/** Readwise ids to delete there when a profile drops these highlights; ones another profile still has are kept. */
+const unshared = (s: State, pid: string, dropped: Highlight[]) =>
+  dropped.flatMap((h) =>
+    h.rwId && !s.profiles.some((p) => p.id !== pid && p.hl.some((o) => o.rwId === h.rwId)) ? [h.rwId] : [],
+  )
+
 const before = (v1: number, o1: number, v2: number, o2: number) => v1 < v2 || (v1 === v2 && o1 < o2)
 
 /** Highlights a range for the active profile, merging any highlights it overlaps. */
@@ -258,7 +268,7 @@ export function addHighlight(b: number, c: number, r: TextRange) {
       ...s.rwQueue.filter((q) => !(q.pid === p.id && absorbed.has(q.id))),
       { pid: p.id, id: merged.id, t: merged.t },
     ],
-    rwDeletes: [...s.rwDeletes, ...p.hl.filter((h) => absorbed.has(h.id) && h.rwId).map((h) => h.rwId!)],
+    rwDeletes: [...s.rwDeletes, ...unshared(s, p.id, p.hl.filter((h) => absorbed.has(h.id)))],
   }))
 }
 
@@ -277,7 +287,7 @@ export function removeHighlight(id: string) {
     ...s,
     profiles: s.profiles.map((q) => (q.id === p.id ? { ...q, hl: q.hl.filter((h) => h.id !== id) } : q)),
     rwQueue: s.rwQueue.filter((q) => !(q.pid === p.id && q.id === id)),
-    rwDeletes: [...s.rwDeletes, ...p.hl.filter((h) => h.id === id && h.rwId).map((h) => h.rwId!)],
+    rwDeletes: [...s.rwDeletes, ...unshared(s, p.id, p.hl.filter((h) => h.id === id))],
   }))
 }
 
@@ -316,29 +326,152 @@ export function setToken(rwToken: string) {
 }
 
 export function addProfile(name: string) {
-  setState((s) => ({ ...s, profiles: [...s.profiles, newProfile(name, s.profiles.length, { ...active(s).settings })] }))
+  setState((s) => ({
+    ...s,
+    profiles: [...s.profiles, newProfile(name, s.profiles.length, { ...active(s).settings })],
+    rwIgnore: s.rwIgnore && { ...s.rwIgnore, names: s.rwIgnore.names.filter((n) => n !== name) },
+  }))
 }
 
 export function renameProfile(id: string, name: string) {
-  updateProfile(id, (p) => ({ ...p, name }))
+  updateProfile(id, (p) => (p.name === name ? p : { ...p, name, aka: [...new Set([...(p.aka ?? []), p.name])] }))
 }
 
 export function deleteProfile(id: string) {
   setState((s) => {
     if (s.profiles.length < 2) return s
     const profiles = s.profiles.filter((p) => p.id !== id)
+    const gone = s.profiles.filter((p) => p.id === id)
     localStorage.removeItem(POS_KEY + id)
     return {
       ...s,
       profiles,
       activeId: s.activeId === id ? profiles[0].id : s.activeId,
       rwQueue: s.rwQueue.filter((q) => q.pid !== id),
+      rwIgnore: {
+        names: [...(s.rwIgnore?.names ?? []), ...gone.flatMap((p) => [p.name, ...(p.aka ?? [])])],
+        ids: [...(s.rwIgnore?.ids ?? []), ...gone.flatMap((p) => p.hl.flatMap((h) => h.rwId ?? []))],
+      },
     }
   })
 }
 
 export function switchProfile(id: string) {
   setState((s) => ({ ...s, activeId: id }))
+}
+
+// ---- Merging from Readwise ----
+
+export interface RemoteItem {
+  rwId: number
+  /** Name of the profile it belongs to; older highlights do not say. */
+  profile?: string
+  /** What the reader wrote, if anything. */
+  note: string
+}
+export interface RemoteHighlight extends RemoteItem {
+  /** Where it is in the text; missing if that could not be worked out. */
+  at?: { b: number; c: number } & TextRange
+  t: number
+}
+export interface RemoteNote extends RemoteItem {
+  key: string
+}
+export interface Remote {
+  highlights: RemoteHighlight[]
+  notes: RemoteNote[]
+  /** Ids Readwise reports as deleted. */
+  deleted: Set<number>
+}
+
+/** Joins what was written separately on two devices, without repeating it. */
+const joinNotes = (remote: string, local: string) =>
+  !local || remote.includes(local) ? remote : local.includes(remote) ? local : `${remote}\n\n${local}`
+
+/**
+ * Applies what Readwise has to this device. Local edits that have not been sent
+ * yet always win or are joined with the remote text, never dropped.
+ * Returns how many highlights and notes were new here.
+ */
+export function mergeRemote(remote: Remote): number {
+  let added = 0
+  setState((s) => {
+    added = 0
+    let rwQueue = s.rwQueue
+    const pendingDelete = new Set(s.rwDeletes)
+    const ignore = { names: new Set(s.rwIgnore?.names), ids: new Set(s.rwIgnore?.ids) }
+
+    // Drop what was deleted in Readwise or on another device.
+    const profiles = s.profiles.map((p) => {
+      const hl = p.hl.flatMap((h) => {
+        if (!h.rwId || !remote.deleted.has(h.rwId)) return [h]
+        if (!h.dirty) return []
+        rwQueue = [...rwQueue, { pid: p.id, id: h.id, t: h.t }]
+        return [{ ...h, rwId: undefined, dirty: false }]
+      })
+      const notes = Object.fromEntries(
+        Object.entries(p.notes).flatMap(([key, n]) => {
+          if (!n.rwId || !remote.deleted.has(n.rwId)) return [[key, n]]
+          return n.dirty && n.text ? [[key, { ...n, rwId: undefined }]] : []
+        }),
+      )
+      return { ...p, hl, notes }
+    })
+
+    /** The profile an item is labelled with, added if this device does not have it yet. */
+    const owner = (name: string) => {
+      const found = profiles.find((p) => p.name === name) ?? profiles.find((p) => p.aka?.includes(name))
+      if (found || ignore.names.has(name)) return found
+      const p = newProfile(name, profiles.length, { ...active(s).settings })
+      profiles.push(p)
+      return p
+    }
+
+    for (const r of remote.highlights) {
+      if (pendingDelete.has(r.rwId)) continue
+      const holders = profiles.filter((p) => p.hl.some((h) => h.rwId === r.rwId))
+      if (holders.length) {
+        for (const p of holders) {
+          // Two profiles can share one Readwise highlight; its note belongs to the one named.
+          if (r.profile && r.profile !== p.name && !p.aka?.includes(r.profile)) continue
+          p.hl = p.hl.map((h) =>
+            h.rwId !== r.rwId || h.dirty || (h.note ?? '').trim() === r.note ? h : { ...h, note: r.note },
+          )
+        }
+        continue
+      }
+      if (!r.at || (!r.profile && ignore.ids.has(r.rwId))) continue
+      const p = r.profile ? owner(r.profile) : profiles.find((p) => p.id === s.activeId)
+      if (!p) continue
+      const at = r.at
+      const same = p.hl.find(
+        (h) => h.b === at.b && h.c === at.c && h.sv === at.sv && h.so === at.so && h.ev === at.ev && h.eo === at.eo,
+      )
+      if (same) {
+        if (same.rwId) continue
+        const note = joinNotes(r.note, same.note?.trim() ?? '')
+        p.hl = p.hl.map((h) => (h === same ? { ...h, note, rwId: r.rwId, dirty: note !== r.note } : h))
+      } else {
+        p.hl = [...p.hl, { id: `rw${r.rwId}`, ...at, t: r.t, note: r.note || undefined, rwId: r.rwId }]
+        added++
+      }
+    }
+
+    for (const r of remote.notes) {
+      if (!r.note) continue
+      const p = profiles.find((p) => p.notes[r.key]?.rwId === r.rwId) ?? (r.profile && owner(r.profile))
+      if (!p) continue
+      const n = p.notes[r.key]
+      if (!n) added++
+      if (n?.dirty) {
+        if (!n.rwId) p.notes[r.key] = { ...n, text: joinNotes(r.note, n.text), rwId: r.rwId }
+      } else if (n?.text !== r.note || n.rwId !== r.rwId) {
+        p.notes[r.key] = { text: r.note, t: Date.now(), rwId: r.rwId }
+      }
+    }
+    return { ...s, profiles, rwQueue }
+  })
+  return added
 }
 
 // ---- Backup ----

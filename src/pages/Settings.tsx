@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { checkToken, syncNotes, syncReadwise } from '../readwise'
+import { checkToken, syncAll } from '../readwise'
 import { active, exportBackup, importBackup, setSettings, setToken as saveToken, useStore } from '../store'
 import type { Format, Theme } from '../store'
 
@@ -33,11 +33,22 @@ export function SettingsPage() {
     try {
       if (!(await checkToken(t))) return setStatus('Readwise did not accept that token.')
       saveToken(t)
-      await syncReadwise(true)
-      await syncNotes()
-      setStatus('Connected. Highlights and chapter notes sync with Readwise.')
     } catch {
-      setStatus('Could not reach Readwise. Check your connection and try again.')
+      return setStatus('Could not reach Readwise. Check your connection and try again.')
+    }
+    await sync('Connected. ')
+  }
+
+  const sync = async (prefix = '') => {
+    setStatus(`${prefix}Syncing…`)
+    try {
+      const added = await syncAll(true)
+      setStatus(
+        `${prefix}Synced. ` +
+          (added ? `${added} new ${added === 1 ? 'item' : 'items'} from Readwise.` : 'Nothing new in Readwise.'),
+      )
+    } catch {
+      setStatus(`${prefix}Sync did not finish. It will retry later.`)
     }
   }
 
@@ -126,8 +137,9 @@ export function SettingsPage() {
       <section className="card setting">
         <h2>Readwise</h2>
         <p className="hint">
-          Paste your access token from readwise.io/access_token to send highlights to Readwise and keep chapter notes there. The token is stored
-          only on this device and is shared by all profiles.
+          Paste your access token from readwise.io/access_token to keep highlights and notes in sync between Readwise and all your devices. The
+          token is stored only on this device and is shared by all profiles. Older highlights that do not name a profile are added to
+          “{profileName}”.
         </p>
         <div className="add-row">
           <input
@@ -146,16 +158,8 @@ export function SettingsPage() {
           {status || (rwToken ? 'Connected.' : 'Not connected.')}
           {queued > 0 && ` ${queued} highlight${queued === 1 ? '' : 's'} waiting to sync.`}
         </p>
-        {rwToken && queued > 0 && (
-          <button
-            className="link"
-            onClick={() =>
-              syncReadwise(true).then(
-                () => setStatus('Synced.'),
-                () => setStatus('Sync failed. Will retry later.'),
-              )
-            }
-          >
+        {rwToken && (
+          <button className="link" onClick={() => sync()}>
             Sync now
           </button>
         )}
