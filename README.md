@@ -9,6 +9,7 @@ Price (PWA, React + TypeScript).
 - Scroll to read, swipe left/right to change chapters, double tap to hide the app bar.
 - Press, hold and drag to highlight text; highlights sync both ways with Readwise, so they follow you to other devices.
 - Notes at the end of each chapter, kept on the device and synced with Readwise when connected.
+- A bar across the top with a segment for each day of the month, filled for days you read; tap a day to see it in the calendar.
 - A GitHub-style yearly calendar of what each profile has read.
 
 ## Develop

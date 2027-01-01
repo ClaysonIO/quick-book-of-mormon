@@ -67,20 +67,20 @@ function YearBar(props: { year: number; days: Record<string, number>; selected: 
   )
 }
 
-export function Calendar() {
+export function Calendar({ day }: { day?: string }) {
   const profile = useStore(active)
   const { days } = profile
   const thisYear = new Date().getFullYear()
-  const [selected, setSelected] = useState(dayKey())
+  const [selected, setSelected] = useState(day ?? dayKey())
   const scrollers = useRef<HTMLDivElement>(null)
 
   const years = new Set([thisYear])
   for (const k in days) years.add(Number(k.slice(0, 4)))
   const sorted = [...years].sort((a, b) => b - a)
 
-  // Bring today into view; the year bar is wider than a phone screen.
+  // Bring the selected day into view; the year bar is wider than a phone screen.
   useLayoutEffect(() => {
-    const el = scrollers.current?.querySelector('.today')
+    const el = scrollers.current?.querySelector('.selected')
     el?.scrollIntoView({ inline: 'center', block: 'nearest' })
   }, [])
 
