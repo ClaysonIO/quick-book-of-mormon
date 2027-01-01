@@ -9,6 +9,7 @@
   --hl: #ffe27a;
   --danger: #b3261e;
   --bar-h: 52px;
+  --month-h: 30px;
   color-scheme: light;
 }
 [data-theme='dark'] {
@@ -76,7 +77,13 @@ input:focus-visible {
   position: fixed;
   inset: 0 0 auto 0;
   z-index: 5;
+  padding-top: env(safe-area-inset-top);
+  background: var(--bg);
   transition: transform 0.18s ease;
+}
+.reader-bar .bar {
+  height: var(--bar-h);
+  padding-top: 0;
 }
 .reader-bar.hidden {
   transform: translateY(-100%);
@@ -84,6 +91,41 @@ input:focus-visible {
   transition:
     transform 0.18s ease,
     visibility 0s 0.18s;
+}
+/* This month's reading, one segment per day */
+.month-bar {
+  display: flex;
+  gap: 2px;
+  width: 100%;
+  height: var(--month-h);
+  padding: 8px max(12px, env(safe-area-inset-right)) 6px max(12px, env(safe-area-inset-left));
+}
+.month-bar:focus-visible {
+  outline-offset: -2px;
+}
+.seg {
+  position: relative;
+  flex: 1;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--border);
+}
+.seg.read {
+  background: var(--accent);
+}
+.seg.future {
+  background: var(--surface);
+}
+.seg.today::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: -5px;
+  width: 4px;
+  height: 4px;
+  margin-left: -2px;
+  border-radius: 50%;
+  background: var(--fg);
 }
 .spacer {
   flex: 1;
@@ -146,7 +188,7 @@ input:focus-visible {
 .chapter {
   max-width: 40em;
   margin: 0 auto;
-  padding: calc(var(--bar-h) + env(safe-area-inset-top) + 8px) max(20px, env(safe-area-inset-right))
+  padding: calc(var(--month-h) + var(--bar-h) + env(safe-area-inset-top) + 8px) max(20px, env(safe-area-inset-right))
     calc(40vh + env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
   font-family: 'Iowan Old Style', 'Palatino Linotype', Palatino, 'Noto Serif', Georgia, serif;
   line-height: 1.65;
@@ -310,7 +352,7 @@ mark.sel {
 .sheet {
   width: min(100%, 30em);
   /* Leave the app bar area uncovered so tapping it closes the sheet. */
-  margin-top: calc(env(safe-area-inset-top) + var(--bar-h));
+  margin-top: calc(env(safe-area-inset-top) + var(--month-h) + var(--bar-h));
   padding: 8px 8px calc(env(safe-area-inset-bottom) + 16px);
   background: var(--bg);
   border-radius: 16px 16px 0 0;

@@ -14,15 +14,16 @@ const TITLES: Record<Exclude<Page, 'read'>, string> = {
 }
 
 const pageFromHash = (): Page => {
-  const h = location.hash.slice(1)
+  const h = location.hash.slice(1).split('/')[0]
   return h === 'calendar' || h === 'profiles' || h === 'settings' ? h : 'read'
 }
 
 // Always open on the reading view.
 if (location.hash) history.replaceState(null, '', location.pathname + location.search)
 
-export const openPage = (p: Exclude<Page, 'read'>) => {
-  location.hash = p
+/** Opens a page; the calendar can open on a given day (YYYY-MM-DD). */
+export const openPage = (p: Exclude<Page, 'read'>, day?: string) => {
+  location.hash = day ? `${p}/${day}` : p
 }
 export const closePage = () => {
   if (pageFromHash() !== 'read') history.back()
@@ -66,7 +67,7 @@ export function App() {
             <h1>{TITLES[page]}</h1>
           </header>
           <main className="page-body">
-            {page === 'calendar' && <Calendar />}
+            {page === 'calendar' && <Calendar day={location.hash.split('/')[1]} />}
             {page === 'profiles' && <Profiles />}
             {page === 'settings' && <SettingsPage />}
           </main>

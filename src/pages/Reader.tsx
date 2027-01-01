@@ -15,6 +15,7 @@ import {
   volumeOf,
 } from '../data'
 import { CalendarIcon, ChevronDown, GearIcon } from '../icons'
+import { MonthBar } from '../MonthBar'
 import { scheduleSync } from '../readwise'
 import {
   active,
@@ -343,23 +344,26 @@ export function Reader({ active: isActive }: { active: boolean }) {
 
   return (
     <>
-      <header ref={bar} className={fullscreen ? 'bar reader-bar hidden' : 'bar reader-bar'}>
-        <button className="title-btn" onClick={() => setPicker(true)}>
-          {refLabel(b, c)}
-          <ChevronDown />
-        </button>
-        <span className="spacer" />
-        <button className="icon-btn" onClick={() => openPage('calendar')} aria-label="Reading calendar">
-          <CalendarIcon />
-        </button>
-        <button className="icon-btn" onClick={() => openPage('profiles')} aria-label={`Profile: ${name}`}>
-          <span className="avatar" style={{ background: color }}>
-            {name.trim().charAt(0).toUpperCase() || '?'}
-          </span>
-        </button>
-        <button className="icon-btn" onClick={() => openPage('settings')} aria-label="Settings">
-          <GearIcon />
-        </button>
+      <header ref={bar} className={fullscreen ? 'reader-bar hidden' : 'reader-bar'}>
+        <MonthBar />
+        <div className="bar">
+          <button className="title-btn" onClick={() => setPicker(true)}>
+            {refLabel(b, c)}
+            <ChevronDown />
+          </button>
+          <span className="spacer" />
+          <button className="icon-btn" onClick={() => openPage('calendar')} aria-label="Reading calendar">
+            <CalendarIcon />
+          </button>
+          <button className="icon-btn" onClick={() => openPage('profiles')} aria-label={`Profile: ${name}`}>
+            <span className="avatar" style={{ background: color }}>
+              {name.trim().charAt(0).toUpperCase() || '?'}
+            </span>
+          </button>
+          <button className="icon-btn" onClick={() => openPage('settings')} aria-label="Settings">
+            <GearIcon />
+          </button>
+        </div>
       </header>
 
       <div
